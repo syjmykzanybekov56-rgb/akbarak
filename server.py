@@ -1325,7 +1325,8 @@ def admin_supplies(terminal_id):
 
 
 PRINTER_CMDS = {"nozzle": "проверка дюз", "clean": "прочистка дюз",
-                "kiosk_off": "свернуть экран терминала", "kiosk_on": "вернуть экран терминала"}
+                "kiosk_off": "свернуть экран терминала", "kiosk_on": "вернуть экран терминала",
+                "update": "обновить программу терминала"}
 
 
 @app.route("/admin/api/cmd/<terminal_id>", methods=["POST"])

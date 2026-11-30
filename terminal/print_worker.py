@@ -506,6 +506,11 @@ def send_heartbeat(status):
         cmd = None
     if cmd in ("kiosk_off", "kiosk_on"):
         CMD_RESULT = kiosk_control(cmd)
+    elif cmd == "update":
+        # start_worker.bat при каждом перезапуске скачивает свежую программу с GitHub
+        CMD_RESULT = f"♻ перезапускаюсь за обновлением (сейчас {VERSION[:16]})"
+        log.info("Команда из админки: обновиться — перезапуск через 15 секунд")
+        threading.Timer(15, lambda: os._exit(0)).start()
     elif cmd:
         CMD_RESULT = printer_service(cmd)
 

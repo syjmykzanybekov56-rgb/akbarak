@@ -424,7 +424,7 @@ function drawTerms(){
       <button class="btn ghost" data-paper="${H(t.id)}">📄 Загрузил бумагу</button>
       <button class="btn ghost" data-ink="${H(t.id)}" data-kind="${t.color===0?'toner':'ink'}">💧 ${t.color===0?'Заменил картридж':'Заправил чернила'}</button>
       ${t.color!==0?`<button class="btn ghost" data-cmd="nozzle" data-t="${H(t.id)}">🔎 Проверка дюз</button><button class="btn ghost" data-cmd="clean" data-t="${H(t.id)}">🧽 Прочистка дюз</button>`:''}
-      <button class="btn ghost" data-cmd="kiosk_off" data-t="${H(t.id)}">🔓 Свернуть экран</button><button class="btn ghost" data-cmd="kiosk_on" data-t="${H(t.id)}">🔒 Вернуть экран</button>
+      <button class="btn ghost" data-cmd="kiosk_off" data-t="${H(t.id)}">🔓 Свернуть экран</button><button class="btn ghost" data-cmd="update" data-t="${H(t.id)}">♻ Обновить программу</button><button class="btn ghost" data-cmd="kiosk_on" data-t="${H(t.id)}">🔒 Вернуть экран</button>
       ${t.anydesk
         ? `<button class="btn ghost" data-anydesk="${H(t.anydesk)}" title="Открыть терминал в AnyDesk">🖥 Экран ↗</button>`
         : `<a class="btn ghost" href="https://akbarak.vercel.app/kiosk.html?t=${encodeURIComponent(t.id)}" target="_blank" rel="noopener" title="AnyDesk ещё не подключён — откроется веб-версия экрана" style="text-decoration:none">Экран ↗</a>`}
@@ -441,7 +441,7 @@ function drawTerms(){
   $('terms').querySelectorAll('[data-cmd]').forEach(b=>b.onclick=async()=>{
     const what={clean:'прочистку дюз (≈1 мин, расходует немного чернил)',nozzle:'проверку дюз (напечатает тестовый шаблон)',
       kiosk_off:'сворачивание экрана: экран закроется, откроется рабочий стол Windows для настройки (студенты в это время не смогут заказать с экрана)',
-      kiosk_on:'возврат экрана: экран терминала снова откроется на весь экран'}[b.dataset.cmd]||b.dataset.cmd;
+      kiosk_on:'возврат экрана: экран терминала снова откроется на весь экран',update:'обновление: программа печати перезапустится и скачает свежую версию'}[b.dataset.cmd]||b.dataset.cmd;
     if(!confirm('Запустить '+what+' на '+b.dataset.t+'?')) return;
     try{ await api('/admin/api/cmd/'+encodeURIComponent(b.dataset.t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:b.dataset.cmd})}); toast('Команда отправлена, терминал выполнит её в течение минуты'); refresh(); }catch(e){ toast(e.message,true); }
   });
