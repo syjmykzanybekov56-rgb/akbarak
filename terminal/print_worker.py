@@ -77,7 +77,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-12-01 v40 код выдачи для заказов издалека, большие файлы кусками"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-01 v41 презентации быстрее: сжатый PDF, части без пауз"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -799,7 +799,9 @@ def _convert_slides(path, pdf_path):
                 pass
             pres = app.Presentations.Open(path, True, False, False)   # (файл, ReadOnly, Untitled, WithWindow)
             try:
-                for export in (lambda: pres.SaveAs(pdf_path, 32),       # 32 = ppSaveAsPDF
+                # Intent=1 (для экрана): картинки сжаты — PDF в разы меньше, принтер получает его быстрее
+                for export in (lambda: pres.ExportAsFixedFormat(pdf_path, 2, 1),
+                               lambda: pres.SaveAs(pdf_path, 32),       # 32 = ppSaveAsPDF
                                lambda: pres.ExportAsFixedFormat(pdf_path, 2),
                                lambda: pres.ExportPdf(pdf_path)):
                     try:
@@ -824,6 +826,15 @@ def _convert_slides(path, pdf_path):
     return None
 
 
+def _lo_pdf_filter(path):
+    """Для презентаций сжимаем картинки до 150 dpi: большие фото на слайдах иначе дают огромный PDF,
+    и принтер получает его минутами."""
+    if os.path.splitext(path)[1].lower() in (".pptx", ".ppt"):
+        return ('pdf:impress_pdf_Export:{"ReduceImageResolution":{"type":"boolean","value":"true"},'
+                '"MaxImageResolution":{"type":"long","value":"150"},"Quality":{"type":"long","value":"80"}}')
+    return "pdf"
+
+
 def _convert_with_libreoffice(path, pdf_path):
     # Отдельный профиль: если LibreOffice уже открыт (или висит окно первого запуска),
     # без него конвертация молча ничего не делает.
@@ -835,7 +846,7 @@ def _convert_with_libreoffice(path, pdf_path):
             try:
                 r = subprocess.run([soffice, "-env:UserInstallation=file:///" + prof,
                                     "--headless", "--norestore", "--nologo", "--nodefault",
-                                    "--convert-to", "pdf", "--outdir", os.path.dirname(path), path],
+                                    "--convert-to", _lo_pdf_filter(path), "--outdir", os.path.dirname(path), path],
                                    timeout=180, capture_output=True,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except Exception as e:
@@ -1005,7 +1016,7 @@ def expand_copies(pdf_path, copies, page_range=None, even=False):
 
 
 def print_file(path, copies=1, page_range=None, color=False, sides="single", printer=None, tray=None, fit=False,
-               paper=None, clean=True):
+               paper=None, clean=True, wait=True):
     """Возвращает None при успехе или текст ошибки.
     printer/tray — куда печатать; по умолчанию основной принтер и кассета с обычной A4.
     sides: single — с одной стороны; duplex — переворот по длинному краю;
@@ -1069,6 +1080,8 @@ def print_file(path, copies=1, page_range=None, color=False, sides="single", pri
             log.error("SumatraPDF не успел за %s с — убрал из очереди %s заданий «%s»", limit, gone, doc)
             return f"SumatraPDF не успел отправить файл за {limit // 60} мин — задание убрано, ничего не напечатано"
         if result.returncode == 0:
+            if not wait:
+                return None                   # задание уже в очереди Windows; дождёмся позже
             return wait_job(printer, doc, limit=max(240, pages * (20 if color else 8)))
         log.warning("SumatraPDF вернул код %s", result.returncode)
         time.sleep(3)
@@ -1535,8 +1548,8 @@ def handle_print(oid, order):
 
 
 # ─────────────── Большие файлы — кусками, чтобы короткие заказы не ждали ───────────────
-CHUNK_PAGES = int(os.getenv("AKBARAK_CHUNK_PAGES", "10"))
-SQUEEZE_MAX_SHEETS = CHUNK_PAGES          # между кусками влезают только короткие заказы
+CHUNK_PAGES = int(os.getenv("AKBARAK_CHUNK_PAGES", "20"))
+SQUEEZE_MAX_SHEETS = 10                   # между частями влезают только короткие заказы
 _ACTIVE = set()                           # заказы, которые сейчас в работе (чтобы не взять их дважды)
 
 
@@ -1566,18 +1579,40 @@ def split_chunks(pdf_path, page_range, sides):
 
 
 def print_in_chunks(oid, parts, color, sides):
-    """Печатаем кусок за куском; между кусками пропускаем вперёд короткие заказы тех, кто стоит рядом."""
+    """Части отправляем в очередь принтера одну за другой БЕЗ пауз — принтер печатает непрерывно.
+    Паузу делаем, только если у терминала ждёт короткий заказ: дожидаемся конца текущей части,
+    печатаем короткий и продолжаем."""
+    sent = []
     try:
         for n, part in enumerate(parts, 1):
             log.info("Заказ #%s: часть %s из %s", oid, n, len(parts))
-            err = print_file(part, 1, None, color, sides)
+            err = print_file(part, 1, None, color, sides, wait=False)
             if err:
                 return f"часть {n} из {len(parts)}: {err}"
-            if n < len(parts):
+            sent.append(part)
+            if n < len(parts) and short_orders_waiting(oid):
+                for p in sent:                       # дать допечататься уже отправленному
+                    werr = wait_job(PRINTER_NAME, os.path.basename(p))
+                    if werr:
+                        return f"часть {n} из {len(parts)}: {werr}"
+                sent.clear()
                 squeeze_short_orders(oid)
+        for p in sent:
+            werr = wait_job(PRINTER_NAME, os.path.basename(p))
+            if werr:
+                return werr
         return None
     finally:
         _remove(*parts)
+
+
+def short_orders_waiting(current_id):
+    try:
+        return any(o.get("id") != current_id and o.get("id") not in _ACTIVE
+                   and int(o.get("pages") or 1) * int(o.get("copies") or 1) <= SQUEEZE_MAX_SHEETS
+                   for o in get_new_orders())
+    except Exception:
+        return False
 
 
 def squeeze_short_orders(current_id):
