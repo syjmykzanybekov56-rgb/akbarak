@@ -254,7 +254,7 @@ const ACT = {
   free:     {label:'✓ Бесплатно', cls:'ok',  ask:null, done:'Отправлено в печать бесплатно'},
   reprint:  {label:'↻ Перепечатать', cls:'navy', ask:'Напечатать этот заказ ещё раз?', done:'Отправлено на печать ещё раз'},
   cancel:   {label:'Отменить', cls:'bad', ask:'Отменить заказ? Если он оплачен онлайн, появится отметка «нужен возврат».', done:'Заказ отменён'},
-  printed:  {label:'✓ Всё-таки напечаталось', cls:'ok', ask:'Принтер всё-таки напечатал этот заказ? Ошибка и «нужен возврат» снимутся, клиенту придёт «готово».', done:'Отмечено: напечатано'},
+  printed:  {label:'✓ Напечатано', cls:'ok', ask:'Листы этого заказа вышли? Заказ станет «Готово», ошибка и «нужен возврат» снимутся.', done:'Отмечено: напечатано'},
   refunded: {label:'Деньги вернул', cls:'gold', ask:'Отметить, что деньги студенту вернули?', done:'Отмечено: деньги возвращены'},
 };
 async function act(a, id, btn){
@@ -267,7 +267,7 @@ function actsFor(o){
   const a=[];
   if(['pending_payment','rejected'].includes(o.status)) a.push('free');
   if(['failed','printing','printed'].includes(o.status)) a.push('reprint');
-  if(o.status==='failed') a.push('printed');
+  if(['failed','printing'].includes(o.status)) a.push('printed');
   if(o.refund==='needed') a.push('refunded');
   if(['pending_payment','new','printing','failed'].includes(o.status)) a.push('cancel');
   return a;

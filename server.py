@@ -1717,10 +1717,10 @@ def admin_free(order_id):
 @app.route("/admin/printed/<int:order_id>", methods=["POST"])
 @require_admin
 def admin_mark_printed(order_id):
-    """Терминал записал ошибку, а принтер потом всё-таки напечатал: снимаем ошибку и возврат."""
+    """Лист вышел, а заказ висит «Печатается» или «Ошибка»: отмечаем напечатанным, снимаем возврат."""
     conn = db()
     cur = conn.execute("UPDATE orders SET status='printed', error=NULL, refund='', printed_at=? "
-                       "WHERE id=? AND status='failed'", (now(), order_id))
+                       "WHERE id=? AND status IN ('failed', 'printing')", (now(), order_id))
     conn.commit()
     conn.close()
     if cur.rowcount:
