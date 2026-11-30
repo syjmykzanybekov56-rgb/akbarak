@@ -77,7 +77,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-11-30 v38 длинные цветные файлы: ожидание по числу страниц, без печати после «ошибки»"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-11-30 v39 сигнал связи отдельно от печати (экран не пишет «не работает» во время печати)"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -486,6 +486,9 @@ def anydesk_id():
         except Exception as e:
             log.debug("AnyDesk id: %s", e)
     return _ANYDESK["id"]
+
+
+CUR_STATUS = {"v": "ok"}   # последнее состояние принтера; поток сигналов отправляет его на сервер
 
 
 def send_heartbeat(status):
@@ -1719,14 +1722,28 @@ def main():
     threading.Thread(target=kiosk_guard_loop, daemon=True).start()
     log.info("Защита экрана: окно терминала держится поверх всех окон")
 
-    last_beat, last_status = 0, None
+    # Сигнал «я на связи» шлём из отдельного потока. Раньше он шёл из того же цикла, что и печать:
+    # пока печатался длинный цветной файл (несколько минут), сигналов не было, сервер решал,
+    # что терминал пропал, и экран писал «терминал временно не работает» прямо во время печати.
+    beat_wake = threading.Event()
+
+    def heartbeat_loop():
+        while True:
+            try:
+                send_heartbeat(CUR_STATUS["v"])
+            except Exception as e:
+                log.debug("heartbeat: %s", e)
+            beat_wake.wait(HEARTBEAT_INTERVAL)
+            beat_wake.clear()
+
+    threading.Thread(target=heartbeat_loop, daemon=True).start()
     while True:
         try:
             refresh_printer()                 # сменили принтер по умолчанию — подхватываем сразу
             status = stable_printer_status()
-            if time.time() - last_beat > HEARTBEAT_INTERVAL or status != last_status:
-                send_heartbeat(status)
-                last_beat, last_status = time.time(), status
+            if status != CUR_STATUS["v"]:
+                CUR_STATUS["v"] = status
+                beat_wake.set()               # статус сменился — сообщаем сразу
 
             if status != "ok":
                 # Принтер не готов — заказы не берём, они спокойно ждут в очереди.
