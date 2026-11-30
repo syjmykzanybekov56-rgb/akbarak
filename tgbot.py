@@ -294,6 +294,13 @@ TX = {
     "prices_c": (", цвет {c} сом/стр", ", түстүү {c} сом/бет", ", colour {c} som/page"),
     "lang_pick": ("Выбери язык:", "Тилди танда:", "Choose a language:"),
     "lang_set": ("Готово! Буду писать по-русски.", "Даяр! Кыргызча жазам.", "Done! I'll write in English."),
+    "ev_paid_code": ("✅ Заказ #{id} оплачен!\n\n🔢 Код выдачи: <b>{code}</b>\n"
+                     "Подойди к терминалу {term}, нажми «Ввести код» и набери эти цифры — печать начнётся сразу. "
+                     "Так твои листы никто не заберёт, пока ты идёшь.",
+                     "✅ #{id} буйрутма төлөндү!\n\n🔢 Алуу коду: <b>{code}</b>\n"
+                     "{term} терминалына барып, «Кодду киргизүү» баскычын басып, бул сандарды тер — басып чыгаруу дароо башталат.",
+                     "✅ Order #{id} is paid!\n\n🔢 Pickup code: <b>{code}</b>\n"
+                     "Go to terminal {term}, tap “Enter code” and type these digits — printing starts right away."),
     "doc_old": ("Это старый формат Word (.doc) — я не могу точно посчитать страницы.\n"
                 "Открой файл и сохрани как <b>.docx</b> или <b>PDF</b>, потом пришли снова.",
                 "Бул эски Word (.doc) форматы — барактарды так эсептей албайм.\n"
@@ -1006,6 +1013,7 @@ def make_payment(d, chat_id):
          token, d["sides"], str(chat_id), d.get("page_range"), photo_fmt(d)))
     order_id = cur.lastrowid
     conn.execute("UPDATE tg_drafts SET order_id=? WHERE id=?", (order_id, d["id"]))
+    H["set_hold"](conn, [order_id], d["terminal"])     # из бота — печать по коду на экране терминала
     conn.commit()
     conn.close()
 
@@ -1079,6 +1087,7 @@ def pay_all(cq, chat_id, msg_id, lang="ru"):
              token, d["sides"], str(chat_id), d.get("page_range"), photo_fmt(d)))
         ids.append(cur.lastrowid)
         conn.execute("UPDATE tg_drafts SET order_id=? WHERE id=?", (cur.lastrowid, d["id"]))
+    H["set_hold"](conn, ids, ds[0]["terminal"])
     conn.commit()
     conn.close()
     first = ids[0]
@@ -1320,21 +1329,28 @@ def order_event(order_ids, event):
         try:
             conn = H["db"]()
             q = ",".join("?" * len(ids))
-            rows = conn.execute(f"SELECT id, tg_chat_id, terminal_id FROM orders WHERE id IN ({q}) "
-                                "AND tg_chat_id IS NOT NULL", ids).fetchall()
+            rows = conn.execute(f"SELECT id, tg_chat_id, terminal_id, COALESCE(hold, 0) AS hold, pickup_code "
+                                f"FROM orders WHERE id IN ({q}) AND tg_chat_id IS NOT NULL", ids).fetchall()
             conn.close()
             by_chat = {}                                  # заказы одной оплаты — одним сообщением
+            codes = {}
             for r in rows:
                 by_chat.setdefault((r["tg_chat_id"], r["terminal_id"]), []).append(r["id"])
+                if r["hold"] and r["pickup_code"]:
+                    codes[(r["tg_chat_id"], r["terminal_id"])] = r["pickup_code"]
             try:
                 widget_orders(ids, event)
             except Exception as e:
                 log.error("widget_orders: %s", e)
             for (chat, term), oids in by_chat.items():
                 lang = get_lang(chat)
-                text = T("ev_" + event, lang, id=", #".join(str(i) for i in oids), term=esc(term))
+                code = codes.get((chat, term))
+                if event == "paid" and code:
+                    text = T("ev_paid_code", lang, id=", #".join(str(i) for i in oids), term=esc(term), code=code)
+                else:
+                    text = T("ev_" + event, lang, id=", #".join(str(i) for i in oids), term=esc(term))
                 stage = {"paid": 1, "printing": 1, "printed": 3}.get(event)
-                if stage is not None:
+                if stage is not None and not (event == "paid" and code):
                     text += "\n\n" + steps(lang, stage)
                 send(chat, text)
         except Exception as e:

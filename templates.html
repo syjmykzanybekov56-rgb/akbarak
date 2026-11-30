@@ -134,6 +134,7 @@ const SERVER = "https://akbarak-production.up.railway.app";
 const PRICE = 4;   // временно (было 5)
 const q = new URLSearchParams(location.search);
 const TERMINAL = q.get('t') || '';
+const KT = q.get('kt') || '';
 const $ = id => document.getElementById(id);
 $('home').href = '/' + (TERMINAL ? '?t=' + encodeURIComponent(TERMINAL) : '');
 
@@ -263,7 +264,7 @@ async function order(){
   $('goBtn').disabled = true; $('err').style.display = 'none';
   try{
     const r = await fetch(SERVER + '/template_order', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({template: tpl.id, values: v, copies, terminal: TERMINAL, payment: 'gopay'})});
+      body: JSON.stringify({template: tpl.id, values: v, copies, terminal: TERMINAL, payment: 'gopay', kt: KT})});
     const d = await r.json();
     if(!r.ok || !d.success) throw new Error(d.error || 'Не удалось оформить документ');
     try{ localStorage.setItem('akbarak_last', JSON.stringify({id: d.order_id, token: d.token, ts: Date.now()})); }catch(e){}

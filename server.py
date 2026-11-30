@@ -173,6 +173,9 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN sides TEXT DEFAULT 'single'",
         "ALTER TABLE orders ADD COLUMN scan_done INTEGER DEFAULT 0",   # сколько листов уже отсканировано
         "ALTER TABLE orders ADD COLUMN scan_go INTEGER DEFAULT 1",     # до какого листа студент разрешил сканировать
+        "ALTER TABLE orders ADD COLUMN hold INTEGER DEFAULT 0",        # 1 — заказ «издалека»: ждёт код на экране
+        "ALTER TABLE orders ADD COLUMN pickup_code TEXT",              # код выдачи (4 цифры)
+        "ALTER TABLE orders ADD COLUMN released_at TEXT",              # когда ввели код (место в очереди)
     ]:
         try:
             conn.execute(stmt)
@@ -241,7 +244,8 @@ sinak.register(app, db)
 
 # Колонки, которые отдаём терминалу (без больших/секретных полей)
 PUBLIC_COLS = ("id, file_name, print_type, pages, copies, total, payment, page_range, status, "
-               "created_at, paid_at, group_id, terminal_id, order_type, photo_format, error, refund, sides")
+               "created_at, paid_at, group_id, terminal_id, order_type, photo_format, error, refund, sides, "
+               "COALESCE(hold, 0) AS hold, pickup_code")
 
 
 # ─────────────────────── Telegram-уведомления ───────────────────────
@@ -494,6 +498,7 @@ def upload():
             if not sess:
                 return jsonify({"error": "Код на экране устарел. Отсканируйте QR на экране терминала ещё раз."}), 400
             terminal = sess["terminal_id"]
+        onsite = bool(session_id) or kiosk_token_ok(request.form.get("kt"), terminal)
         copies = clamp(request.form.get("copies"), 1, 50, 1)
         client_pages = clamp(request.form.get("pages"), 1, MAX_PAGES, 1)
         page_range = (request.form.get("page_range") or "").strip() or None
@@ -567,6 +572,8 @@ def upload():
                 order_ids.append(cur.lastrowid)
             if session_id:
                 conn.execute("UPDATE kiosk_sessions SET order_id=? WHERE id=?", (order_ids[0], session_id))
+            if not onsite:
+                set_hold(conn, order_ids, terminal)
             conn.commit()
         except ValueError as e:
             conn.rollback()
@@ -581,6 +588,98 @@ def upload():
     except Exception as e:
         log.exception("upload")
         return jsonify({"error": str(e)}), 500
+
+
+# ─────────────────────── Кто стоит у терминала, а кто заказал издалека ───────────────────────
+# Заказ «у терминала» печатается сразу: файл пришёл через одноразовую сессию экрана или через QR
+# с экрана, который меняется каждую минуту (kt — метка времени с подписью сервера).
+# Заказ «издалека» (сфоткал QR, наклейка, бот) после оплаты ждёт: студент подходит и вводит
+# код выдачи на экране. Так стоящий у терминала не ждёт чужие 30 слайдов, а чужие листы не лежат в лотке.
+
+ONSITE_MIN = 10          # сколько минут QR с экрана считается «я у терминала»
+_KT_KEY = (os.getenv("KIOSK_QR_SECRET") or os.getenv("WORKER_KEY") or "akbarak-kt").encode()
+_CODE_TRIES = {}         # терминал → [время неверных попыток], защита от подбора кода
+
+
+def _kt_sig(terminal, ts):
+    import hashlib
+    import hmac
+    return hmac.new(_KT_KEY, f"{terminal}|{ts}".encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def kiosk_token_ok(kt, terminal):
+    try:
+        ts, sig = str(kt or "").split(".", 1)
+        ts = int(ts)
+    except ValueError:
+        return False
+    fresh = 0 <= time.time() - ts <= ONSITE_MIN * 60
+    return fresh and secrets.compare_digest(sig, _kt_sig(terminal or DEFAULT_TERMINAL, ts))
+
+
+def set_hold(conn, order_ids, terminal):
+    """Заказы «издалека»: ставим на удержание и выдаём один код на всю оплату."""
+    ids = [i for i in order_ids if i]
+    if not ids:
+        return None
+    busy = {r["pickup_code"] for r in conn.execute(
+        "SELECT pickup_code FROM orders WHERE hold=1 AND status IN ('pending_payment','new') "
+        "AND terminal_id=?", (terminal,)).fetchall()}
+    code = next(c for c in (f"{secrets.randbelow(9000) + 1000}" for _ in range(200)) if c not in busy)
+    q = ",".join("?" * len(ids))
+    conn.execute(f"UPDATE orders SET hold=1, pickup_code=? WHERE id IN ({q}) "
+                 "AND COALESCE(order_type, 'print') IN ('print', 'photo')", (code, *ids))
+    return code
+
+
+def queue_ahead(conn, terminal, before_id=None):
+    """Сколько заказов на печати перед этим и примерно сколько минут ждать."""
+    rows = conn.execute(
+        "SELECT id, pages, copies, print_type, sides FROM orders WHERE status IN ('new','printing') "
+        "AND COALESCE(hold, 0)=0 AND terminal_id=?" + (" AND id<?" if before_id else ""),
+        (terminal, before_id) if before_id else (terminal,)).fetchall()
+    secs = sum(20 + (r["pages"] or 1) * (r["copies"] or 1) * (9 if r["print_type"] == "color" else 5)
+               for r in rows)
+    return len(rows), (-(-secs // 60) if rows else 0)
+
+
+@app.route("/kiosk/qr_token", methods=["GET"])
+def kiosk_qr_token():
+    terminal = (request.args.get("t") or DEFAULT_TERMINAL)[:40]
+    ts = int(time.time())
+    return jsonify({"kt": f"{ts}.{_kt_sig(terminal, ts)}", "valid_min": ONSITE_MIN})
+
+
+@app.route("/kiosk/release", methods=["POST"])
+def kiosk_release():
+    """Студент подошёл и ввёл код на экране — его заказ уходит в печать."""
+    data = request.get_json(silent=True) or {}
+    terminal = (data.get("terminal") or DEFAULT_TERMINAL)[:40]
+    code = "".join(ch for ch in str(data.get("code", "")) if ch.isdigit())[:6]
+    tries = [t for t in _CODE_TRIES.get(terminal, []) if time.time() - t < 60]
+    _CODE_TRIES[terminal] = tries
+    if len(tries) >= 8:
+        return jsonify({"error": "Слишком много попыток. Подождите минуту."}), 429
+    conn = db()
+    try:
+        rows = conn.execute(
+            "SELECT id, status, pages, copies FROM orders WHERE hold=1 AND pickup_code=? AND terminal_id=? "
+            "AND status IN ('pending_payment','new')", (code, terminal)).fetchall()
+        paid = [r for r in rows if r["status"] == "new"]
+        if not paid:
+            if not rows:
+                tries.append(time.time())
+                return jsonify({"error": "Код не найден. Проверьте цифры — код пришёл после оплаты."}), 404
+            return jsonify({"error": "Заказ ещё не оплачен. Оплатите в телефоне и введите код снова."}), 409
+        n_ahead, minutes = queue_ahead(conn, terminal)
+        ids = [r["id"] for r in paid]
+        q = ",".join("?" * len(ids))
+        conn.execute(f"UPDATE orders SET hold=0, released_at=? WHERE id IN ({q})", (now(), *ids))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"success": True, "files": len(ids), "sheets": sum(r["pages"] * r["copies"] for r in paid),
+                    "ahead": n_ahead, "minutes": minutes})
 
 
 # ─────────────────────── Экран терминала: заказ через экран ───────────────────────
@@ -788,6 +887,8 @@ def template_order():
             (f"{title}.docx", file_path, tpl_color, 1, copies, total, payment, status, now(),
              uuid.uuid4().hex, terminal, "print", token))
         order_id = cur.lastrowid
+        if not (data.get("blank") or kiosk_token_ok(data.get("kt"), terminal)):
+            set_hold(conn, [order_id], terminal)
         conn.commit()
         conn.close()
         return jsonify({"success": True, "order_id": order_id, "token": token, "total": total})
@@ -1149,8 +1250,9 @@ def pending():
     while True:
         conn = db()
         rows = conn.execute(
-            f"SELECT {PUBLIC_COLS} FROM orders WHERE status='new' "
-            "AND (terminal_id=? OR terminal_id IS NULL) ORDER BY id", (terminal,)).fetchall()
+            f"SELECT {PUBLIC_COLS} FROM orders WHERE status='new' AND COALESCE(hold, 0)=0 "
+            "AND (terminal_id=? OR terminal_id IS NULL) "
+            "ORDER BY COALESCE(released_at, paid_at, created_at), id", (terminal,)).fetchall()
         conn.close()
         if rows or time.time() >= deadline:
             return jsonify({"orders": [dict(r) for r in rows]})
@@ -1231,11 +1333,17 @@ def terminal_info(terminal_id):
             "WHERE status IN ('printed','done','scan_ready')").fetchone()
     finally:
         conn.close()
+    conn = db()
+    try:
+        q_orders, q_min = queue_ahead(conn, terminal_id[:40])
+    finally:
+        conn.close()
     online = bool(term and term["last_seen"] and term["last_seen"] >= ago(minutes=2))
     printer = (term["printer_status"] if term else None) or "ok"
     return jsonify({"online": online, "printer_ok": online and printer == "ok",
                     "printer": printer if online else "терминал не на связи",
                     "sheets_today": row["sheets"], "orders_today": row["orders"],
+                    "queue": q_orders, "queue_min": q_min,
                     "sheets_total": total["sheets"] + int(os.getenv("SHEETS_BEFORE_SITE", "0"))})
 
 
@@ -1457,6 +1565,9 @@ def order_status(order_id):
             (row["group_id"],)).fetchall()
         term = conn.execute("SELECT last_seen, printer_status FROM terminals WHERE id=?",
                             (row["terminal_id"],)).fetchone()
+        held = conn.execute("SELECT pickup_code FROM orders WHERE group_id=? AND hold=1 "
+                            "AND status IN ('pending_payment','new') LIMIT 1", (row["group_id"],)).fetchone()
+        ahead, wait_min = queue_ahead(conn, row["terminal_id"], min(i["id"] for i in items)) if items else (0, 0)
     finally:
         conn.close()
 
@@ -1500,6 +1611,9 @@ def order_status(order_id):
         "refund": next((i["refund"] for i in items if i["refund"]), ""),
         "error": next((i["error"] for i in items if i["error"]), None),
         "printer": printer,
+        "hold": bool(held),
+        "pickup_code": held["pickup_code"] if held and overall != "pending_payment" else None,
+        "ahead": ahead, "wait_min": wait_min,
     })
 
 
@@ -1579,7 +1693,7 @@ def admin_reprint(order_id):
     if not row or row["status"] not in ("failed", "printing", "printed") or not has_file:
         conn.close()
         return jsonify({"error": "Перепечатать нельзя: файл уже удалён или заказ не оплачен"}), 409
-    conn.execute("UPDATE orders SET status='new', error=NULL, refund='' WHERE id=?", (order_id,))
+    conn.execute("UPDATE orders SET status='new', error=NULL, refund='', hold=0 WHERE id=?", (order_id,))
     conn.commit()
     conn.close()
     return jsonify({"success": True})
@@ -1590,7 +1704,7 @@ def admin_reprint(order_id):
 def admin_free(order_id):
     """Владелец печатает для себя: неоплаченный заказ уходит в печать бесплатно (сумма 0)."""
     conn = db()
-    cur = conn.execute("UPDATE orders SET status='new', paid_at=?, total=0, payment='free' "
+    cur = conn.execute("UPDATE orders SET status='new', paid_at=?, total=0, payment='free', hold=0 "
                        "WHERE id=? AND status IN ('pending_payment','rejected')", (now(), order_id))
     conn.commit()
     conn.close()
@@ -1663,6 +1777,8 @@ def _order_out(o):
     d["created_local"] = lc.strftime("%d.%m %H:%M") if lc else ""
     d["printed_local"] = lp.strftime("%H:%M") if lp else ""
     d["status_ru"] = STATUS_RU.get(d["status"], d["status"])
+    if d.get("hold") and d["status"] == "new":
+        d["status_ru"] = f"Ждёт код {d.get('pickup_code') or ''}".strip()
     d["service_ru"] = SERVICE_RU.get(d.get("order_type") or "print", d.get("order_type") or "")
     return d
 
@@ -1846,7 +1962,7 @@ def maintenance():
         # 3. Оплаченный заказ давно не напечатан
         stuck = conn.execute(
             "SELECT id, terminal_id, total FROM orders WHERE status IN ('new','printing') AND alerted=0 "
-            "AND COALESCE(paid_at, created_at) < ?", (ago(minutes=STUCK_ALERT_MIN),)).fetchall()
+            "AND COALESCE(hold, 0)=0 AND COALESCE(paid_at, created_at) < ?", (ago(minutes=STUCK_ALERT_MIN),)).fetchall()
         for r in stuck:
             notify(f"⏳ Заказ #{r['id']} ({r['total']} сом) оплачен, но не напечатан уже {STUCK_ALERT_MIN} мин. "
                    f"Терминал: {r['terminal_id']}")
@@ -1877,7 +1993,7 @@ def _maintenance_loop():
 import tgbot  # noqa: E402
 tgbot.register(app, {
     "db": db, "FILES_DIR": FILES_DIR, "now": now, "ago": ago, "remove": _remove,
-    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count,
+    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold,
     "parse_range": parse_range,
     "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SIDES": SIDES,
     "COLOR_ENABLED": COLOR_ENABLED, "DUPLEX_ENABLED": DUPLEX_ENABLED, "DEFAULT_TERMINAL": DEFAULT_TERMINAL,

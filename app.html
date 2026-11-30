@@ -1136,6 +1136,14 @@ function renderStatus(d){
       title = (type === 'scan' ? 'Сканируем' : 'Копируем') + ' лист ' + Math.min(d.sheets, (d.scanned || 0) + 1) + ' из ' + d.sheets + '…';
     }
   }
+  if(type === 'print' && d.status === 'paid' && d.pickup_code){
+    icon = '🔢'; title = 'Оплачено! Код выдачи';
+    text = '<span style="display:block;font-size:44px;font-weight:800;letter-spacing:10px;margin:6px 0 10px">' +
+      String(d.pickup_code).replace(/\D/g, '') + '</span>Подойдите к терминалу АкБарак, нажмите <b>«Ввести код»</b> и наберите эти цифры — печать начнётся сразу. Так ваши листы никто не заберёт, пока вы идёте.';
+  } else if(type === 'print' && d.status === 'paid' && d.ahead > 0){
+    text = 'Перед вами ' + d.ahead + ' ' + (d.ahead === 1 ? 'заказ' : d.ahead < 5 ? 'заказа' : 'заказов') +
+      ', примерно ' + Math.max(1, d.wait_min) + ' мин. Не уходите — лист выйдет здесь.';
+  }
   if(d.status === 'failed'){
     text = d.refund === 'needed' || d.refund === 'done'
       ? 'Заказ не выполнен. Деньги вернём — если остались вопросы, напишите нам: <b>0773 731 212</b>.'
@@ -1726,6 +1734,9 @@ function recalcScan(){
 // Печать запустится автоматически на сервере, как только GoPay подтвердит оплату —
 // возвращаться на сайт после оплаты не обязательно.
 const TERMINAL = new URLSearchParams(location.search).get('t') || '';
+// kt — метка «я у терминала» из QR на экране (меняется каждую минуту). Без неё заказ печатается по коду.
+const KT = (() => { const v = new URLSearchParams(location.search).get('kt');
+  try{ if(v) sessionStorage.setItem('ak-kt', v); return v || sessionStorage.getItem('ak-kt') || ''; }catch(e){ return v || ''; } })();
 
 // Отправляет заказ на сервер. Возвращает данные или null (и показывает ошибку).
 async function sendOrder(url, opts){
@@ -1782,6 +1793,7 @@ async function submitPrint(payment){
   if(rangeVal) fd.append('page_range', rangeVal);
 
   if(TERMINAL) fd.append('terminal', TERMINAL);
+  if(KT) fd.append('kt', KT);
 
   const data = await sendOrder('/upload',{method:'POST',body:fd});
   if(!data){ document.getElementById('loading').classList.remove('show'); return; }

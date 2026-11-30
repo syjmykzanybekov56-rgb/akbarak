@@ -77,7 +77,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-11-30 v39 сигнал связи отдельно от печати (экран не пишет «не работает» во время печати)"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-01 v40 код выдачи для заказов издалека, большие файлы кусками"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -1525,17 +1525,89 @@ def handle_print(oid, order):
             return print_file(booklet, copies, None, color, "booklet")
         if sides == "duplex" and manual_duplex():
             return print_manual_duplex(oid, printable, order.get("page_range"), copies, color, False)
+        if copies == 1 and printable.lower().endswith(".pdf"):
+            parts = split_chunks(printable, order.get("page_range"), sides)
+            if len(parts) > 1:
+                return print_in_chunks(oid, parts, color, sides)
         return print_file(printable, copies, order.get("page_range"), color, sides)
     finally:
         _remove(src, printable if printable != src else None, booklet)
 
 
+# ─────────────── Большие файлы — кусками, чтобы короткие заказы не ждали ───────────────
+CHUNK_PAGES = int(os.getenv("AKBARAK_CHUNK_PAGES", "10"))
+SQUEEZE_MAX_SHEETS = CHUNK_PAGES          # между кусками влезают только короткие заказы
+_ACTIVE = set()                           # заказы, которые сейчас в работе (чтобы не взять их дважды)
+
+
+def split_chunks(pdf_path, page_range, sides):
+    """Длинный PDF → несколько файлов по CHUNK_PAGES страниц (для двусторонней — чётное число).
+    Короткий файл — один кусок, ничего не режем."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+        reader = PdfReader(pdf_path)
+        pages = _page_list(page_range, len(reader.pages))
+    except Exception as e:
+        log.warning("Не смог разрезать файл на части (%s) — печатаю целиком", e)
+        return [pdf_path]
+    size = CHUNK_PAGES + (CHUNK_PAGES % 2 if sides != "single" else 0)
+    if len(pages) <= size + 2:
+        return [pdf_path]
+    parts = []
+    for n in range(0, len(pages), size):
+        w = PdfWriter()
+        for p in pages[n:n + size]:
+            w.add_page(reader.pages[p])
+        out = f"{os.path.splitext(pdf_path)[0]}_part{n // size + 1}.pdf"
+        with open(out, "wb") as f:
+            w.write(f)
+        parts.append(out)
+    return parts
+
+
+def print_in_chunks(oid, parts, color, sides):
+    """Печатаем кусок за куском; между кусками пропускаем вперёд короткие заказы тех, кто стоит рядом."""
+    try:
+        for n, part in enumerate(parts, 1):
+            log.info("Заказ #%s: часть %s из %s", oid, n, len(parts))
+            err = print_file(part, 1, None, color, sides)
+            if err:
+                return f"часть {n} из {len(parts)}: {err}"
+            if n < len(parts):
+                squeeze_short_orders(oid)
+        return None
+    finally:
+        _remove(*parts)
+
+
+def squeeze_short_orders(current_id):
+    try:
+        orders = get_new_orders()
+    except Exception:
+        return
+    for o in orders:
+        sheets = int(o.get("pages") or 1) * int(o.get("copies") or 1)
+        if o.get("id") == current_id or o.get("id") in _ACTIVE or sheets > SQUEEZE_MAX_SHEETS:
+            continue
+        log.info("Пропускаю вперёд короткий заказ #%s (%s лист.) между частями #%s", o.get("id"), sheets, current_id)
+        process(o)
+        _SQUEEZED.add(o.get("id"))
+
+
+_SQUEEZED = set()    # пропущены вперёд между частями: в старом списке основного цикла их надо пропустить один раз
+
+
 def process(order):
     oid = order["id"]
+    if oid in _ACTIVE:
+        return
     refresh_printer()
     if oid in finished:  # уже напечатан, просто сообщаем серверу ещё раз
         if report(oid, "done"):
             finished.discard(oid)
+        return
+    if oid in _SQUEEZED:  # уже напечатан между частями большого файла — список основного цикла устарел
+        _SQUEEZED.discard(oid)
         return
 
     kind = kind_of(order)
@@ -1543,12 +1615,16 @@ def process(order):
              order.get("copies"), order.get("total"))
     report(oid, "printing")
 
-    if kind == "scan":
-        error = handle_scan(oid, order)
-    elif kind == "copy":
-        error = handle_copy(oid, order)
-    else:
-        error = handle_print(oid, order)
+    _ACTIVE.add(oid)
+    try:
+        if kind == "scan":
+            error = handle_scan(oid, order)
+        elif kind == "copy":
+            error = handle_copy(oid, order)
+        else:
+            error = handle_print(oid, order)
+    finally:
+        _ACTIVE.discard(oid)
 
     if error:
         log.error("❌ Заказ #%s: %s", oid, error)
