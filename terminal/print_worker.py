@@ -77,7 +77,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-11-30 v37 печать презентаций PowerPoint (.pptx)"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-11-30 v38 длинные цветные файлы: ожидание по числу страниц, без печати после «ошибки»"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -1051,14 +1051,22 @@ def print_file(path, copies=1, page_range=None, color=False, sides="single", pri
     gone = cancel_jobs(printer, doc) if clean else 0   # старое застрявшее задание этого же файла (перепечатка) — убрать,
     if gone:                                 # иначе принтер, «очнувшись», напечатает и его, и новое
         log.warning("Убрал из очереди «%s» %s старых заданий «%s» — не будет двойной печати", printer, gone, doc)
+    # Большой цветной файл (презентация на 30 слайдов) SumatraPDF отправляет на принтер долго.
+    # Раньше ждали ровно 3 минуты: заказ помечался «ошибка, возврат», а принтер потом всё равно печатал.
+    # Теперь ждём по числу страниц, а если время всё-таки вышло — убираем задание из очереди,
+    # чтобы «ошибка» в админке и у клиента точно означала «ничего не напечатано».
+    pages = _pdf_pages(path) or 1
+    limit = max(180, min(1800, 60 + pages * (25 if color else 12)))
     for attempt in (1, 2):
-        log.info("Печать (попытка %s): %s", attempt, " ".join(cmd))
+        log.info("Печать (попытка %s, жду до %s с): %s", attempt, limit, " ".join(cmd))
         try:
-            result = subprocess.run(cmd, timeout=180)
+            result = subprocess.run(cmd, timeout=limit)
         except subprocess.TimeoutExpired:
-            return "SumatraPDF не ответил за 3 минуты"
+            gone = cancel_jobs(printer, doc)
+            log.error("SumatraPDF не успел за %s с — убрал из очереди %s заданий «%s»", limit, gone, doc)
+            return f"SumatraPDF не успел отправить файл за {limit // 60} мин — задание убрано, ничего не напечатано"
         if result.returncode == 0:
-            return wait_job(printer, doc)
+            return wait_job(printer, doc, limit=max(240, pages * (20 if color else 8)))
         log.warning("SumatraPDF вернул код %s", result.returncode)
         time.sleep(3)
     st = printer_status()
@@ -1133,6 +1141,17 @@ def wait_job(printer, doc, limit=None):
     log.warning("Задание «%s» всё ещё в очереди «%s» через %s с (%s) — считаю отправленным", doc, printer, limit,
                 last or "без ошибки")
     return None
+
+
+def _pdf_pages(path):
+    """Число страниц PDF (для расчёта, сколько ждать печать). None — не PDF или не прочиталось."""
+    if not str(path).lower().endswith(".pdf"):
+        return None
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(path).pages)
+    except Exception:
+        return None
 
 
 def _remove(*paths):
