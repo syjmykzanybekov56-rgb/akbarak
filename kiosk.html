@@ -407,8 +407,19 @@
     font:800 2.6vw/1 var(--disp);color:#14283D;cursor:pointer}
   .keys button.ok{background:var(--gold)}
   .keys button:active{transform:translateY(.3vh)}
-  .codemsg{text-align:center;min-height:4vh;margin-top:2vh;font-size:1.35vw;color:#B23A3A}
-  .codemsg.good{color:#1F7A4D}
+  .qmcode{font-size:.8vw !important;letter-spacing:-.02vw}
+  .codemsg{text-align:center;min-height:5vh;margin:2vh auto 0;max-width:34vw;font:700 1.4vw/1.3 var(--disp);color:#B23A3A}
+  .codemsg.wait{color:#55657D}
+  .codebox.bad span{box-shadow:inset 0 0 0 .3vw #D64545;animation:codeshake .45s}
+  @keyframes codeshake{20%,60%{transform:translateX(-.6vw)}40%,80%{transform:translateX(.6vw)}}
+  .keys.busy{opacity:.45;pointer-events:none}
+  .coderes{margin:6vh auto 0;max-width:40vw;text-align:center;padding:5vh 2vw;border-radius:1.4vw;background:#fff;
+    box-shadow:0 .4vh 0 #D3DAE3,0 1.4vh 4vh rgba(20,40,61,.1)}
+  .coderes .ico{width:9vw;height:9vw;margin:0 auto 3vh;border-radius:50%;background:#1F9D63;color:#fff;
+    display:grid;place-items:center;font:800 5vw/1 var(--disp)}
+  .coderes b{display:block;font:800 2.6vw/1.15 var(--disp);color:#14283D}
+  .coderes span{display:block;margin-top:1.6vh;font-size:1.5vw;color:#55657D}
+  .coderes .q2{margin-top:2.4vh;font-weight:700;color:#14283D}
   .qline{margin-top:1.2vh;font-size:1.1vw;opacity:.85}
   /* ── шаблоны: список бланков и предпросмотр пустого бланка ── */
   .tpllist{display:grid;grid-template-columns:1fr 1fr;gap:1.4vh 1.2vw;max-height:52vh;overflow:auto;padding-right:.4vw}
@@ -541,7 +552,7 @@
 <section id="home" class="view room on">
   <header class="bar">
     <div class="logo"><svg><use href="#mark"/></svg><div class="wm"><span class="a">Ак</span>Барак</div></div>
-    <div class="right"><button class="askbtn" onclick="openHelp()"><span class="qm">?</span><b>Есть вопросы?</b></button><div data-ak-lang="big"></div><div class="chip js-chip"><i></i><span class="js-chiptxt">Принтер готов</span></div><div class="clock js-clock">--:--</div></div>
+    <div class="right"><button class="askbtn" onclick="openCode()"><span class="qm qmcode">123</span><b>Ввести код заказа</b></button><button class="askbtn" onclick="openHelp()"><span class="qm">?</span><b>Есть вопросы?</b></button><div data-ak-lang="big"></div><div class="chip js-chip"><i></i><span class="js-chiptxt">Принтер готов</span></div><div class="clock js-clock">--:--</div></div>
   </header>
 
   <div class="stage">
@@ -549,7 +560,6 @@
       <div class="herosheet">
         <h1>Распечатай<br><span class="g">с&nbsp;телефона</span></h1>
         <p>Наведи камеру на код справа или выбери услугу — покажем, что делать.</p>
-        <button class="codebtn" onclick="openCode()"><b>123</b>У меня есть код заказа</button>
         <button class="howbtn" id="howBtn" onclick="openVid()"><i></i><span>Видео:<br>как это работает</span></button>
       </div>
       <div class="tiles">
@@ -958,21 +968,35 @@ function drawCode(){
   const box = $('codeBox'); if(!box) return;
   box.innerHTML = [0,1,2,3].map(i => '<span class="' + (i === codeVal.length ? 'on' : '') + '">' + (codeVal[i] || '') + '</span>').join('');
 }
+let codeBusy = false;
 async function codeKey(k){
+  if(codeBusy) return;
   bumpTimer();
-  const msg = $('codeMsg');
+  const msg = $('codeMsg'), box = $('codeBox');
+  box.classList.remove('bad');
   if(k === '⌫'){ codeVal = codeVal.slice(0, -1); msg.className = 'codemsg'; msg.textContent = ''; drawCode(); return; }
   if(k !== 'OK'){ if(codeVal.length < 4){ codeVal += k; drawCode(); } if(codeVal.length < 4) return; }
   if(codeVal.length < 4){ msg.className = 'codemsg'; msg.textContent = 'Введи все 4 цифры'; return; }
-  msg.className = 'codemsg'; msg.textContent = 'Проверяю…';
+  codeBusy = true;
+  document.querySelector('.keys').classList.add('busy');
+  msg.className = 'codemsg wait'; msg.textContent = 'Проверяю код…';
   try{
     const d = await api('/kiosk/release', {terminal: TERMINAL, code: codeVal});
-    msg.className = 'codemsg good';
-    msg.innerHTML = '✓ Печатаю: ' + ruPages(d.sheets) + (d.ahead ? '<div class="qline">Перед тобой ' + d.ahead + ' в очереди, ~' + Math.max(1, d.minutes) + ' мин</div>' : '') + '<div class="qline">Листы выйдут внизу</div>';
     codeVal = '';
-    setTimer(20, 'Вернёмся на главный экран через %s с', goHome, false);
+    pane(BACK + head('Код принят', '') +
+         '<div class="coderes"><div class="ico">✓</div><b>Печатаю твой заказ!</b>' +
+         '<span>' + ruPages(d.sheets) + (d.files > 1 ? ' · файлов: ' + d.files : '') + '</span>' +
+         (d.ahead ? '<span class="q2">Перед тобой в очереди: ' + d.ahead + ' · примерно ' + Math.max(1, d.minutes) + ' мин</span>'
+                  : '<span class="q2">Листы выйдут внизу через несколько секунд</span>') + '</div>');
+    setTimer(25, 'Вернёмся на главный экран через %s с', goHome, false);
   }catch(e){
-    msg.className = 'codemsg'; msg.textContent = e.message; codeVal = ''; drawCode();
+    const m = /fetch|network/i.test(e.message) ? 'Нет связи с сервером. Попробуй ещё раз.' : e.message;
+    msg.className = 'codemsg'; msg.textContent = '✕ ' + m;
+    codeVal = ''; drawCode();
+    box.classList.add('bad');
+  }finally{
+    codeBusy = false;
+    const keys = document.querySelector('.keys'); if(keys) keys.classList.remove('busy');
   }
 }
 
