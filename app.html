@@ -623,6 +623,12 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
     </div>
     <div class="range-info" id="range-info">Будет напечатано: все страницы</div>
 
+    <div class="promo" style="margin-top:4px">
+      <input id="promo-in" placeholder="Промокод" autocomplete="off" autocapitalize="characters" maxlength="24"
+             onkeydown="if(event.key==='Enter')applyPromo()">
+      <button onclick="applyPromo()" id="promo-btn">Применить</button>
+    </div>
+    <div class="promo-msg" id="promo-msg"></div>
     <div class="total-card">
       <div>
         <div class="total-lbl">ИТОГО</div>
@@ -643,12 +649,6 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
       <div class="pay-amount" id="v-pay-print">5 <span>сом</span></div>
       <div class="promo-was" id="promo-was"></div>
     </div>
-    <div class="promo">
-      <input id="promo-in" placeholder="Промокод" autocomplete="off" autocapitalize="characters" maxlength="24"
-             onkeydown="if(event.key==='Enter')applyPromo()">
-      <button onclick="applyPromo()" id="promo-btn">Применить</button>
-    </div>
-    <div class="promo-msg" id="promo-msg"></div>
     <div class="sec-ttl">Способ оплаты</div>
     <div class="pay-methods">
       <button class="pay-method" onclick="submitPrint('gopay')">
@@ -1747,6 +1747,7 @@ async function applyPromo(silent){
     state.promo = d.code;
     was.textContent = d.discount ? t + ' сом' : '';
     document.getElementById('v-pay-print').innerHTML = d.total + ' <span>сом</span>';
+    document.getElementById('v-total').textContent = d.total + ' сом';
     msg.className = 'promo-msg ok';
     msg.textContent = '✓ Промокод ' + d.code + ': ' + d.label + (d.total === 0 ? ' — печать бесплатно' : '');
   }catch(e){

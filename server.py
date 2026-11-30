@@ -642,19 +642,46 @@ def apply_promo(conn, code, order_ids, grand_total):
     cur = conn.execute("UPDATE promo_codes SET used=used+1 WHERE code=? AND used < max_uses", (code,))
     if not cur.rowcount:
         raise ValueError("Промокод только что использовал кто-то другой")
-    left = promo_discount(row, grand_total)
-    total_off = left
     for oid in order_ids:
-        o = conn.execute("SELECT total FROM orders WHERE id=?", (oid,)).fetchone()
-        off = min(left, o["total"])
+        conn.execute("UPDATE orders SET promo_code=? WHERE id=?", (code, oid))
+    return _spread_discount(conn, row, order_ids, grand_total)
+
+
+def _spread_discount(conn, row, order_ids, gross):
+    """Скидку раскладываем по заказам оплаты (поле total — уже со скидкой). gross — сумма без скидки."""
+    left = total_off = promo_discount(row, gross)
+    for oid in order_ids:
+        o = conn.execute("SELECT total, COALESCE(discount, 0) AS discount FROM orders WHERE id=?", (oid,)).fetchone()
+        full = o["total"] + o["discount"]
+        off = min(left, full)
         left -= off
-        conn.execute("UPDATE orders SET total=total-?, discount=?, promo_code=? WHERE id=?", (off, off, code, oid))
-    new_total = grand_total - total_off
+        conn.execute("UPDATE orders SET total=?, discount=? WHERE id=?", (full - off, off, oid))
+    new_total = gross - total_off
     if new_total == 0:      # всё бесплатно — оплата не нужна
         q = ",".join("?" * len(order_ids))
         conn.execute(f"UPDATE orders SET status='new', payment='free', paid_at=? WHERE id IN ({q}) "
                      "AND status='pending_payment'", (now(), *order_ids))
     return new_total
+
+
+def reapply_promo(conn, order_ids, gross):
+    """Студент поменял копии/страницы на экране: пересчитываем скидку по уже применённому промокоду
+    (повторно код не списываем). Возвращает (сумма к оплате, скидка, подпись) или None, если промокода нет."""
+    q = ",".join("?" * len(order_ids))
+    r = conn.execute(f"SELECT promo_code FROM orders WHERE id IN ({q}) AND promo_code IS NOT NULL LIMIT 1",
+                     order_ids).fetchone()
+    if not r:
+        return None
+    row = conn.execute("SELECT * FROM promo_codes WHERE code=?", (r["promo_code"],)).fetchone()
+    if not row:
+        return None
+    conn.execute(f"UPDATE orders SET discount=0 WHERE id IN ({q})", order_ids)
+    total = _spread_discount(conn, row, order_ids, gross)
+    return total, gross - total, promo_label(row)
+
+
+def promo_label(row):
+    return f"−{row['value']}%" if row["kind"] == "percent" else f"−{row['value']} сом"
 
 
 def release_stale_promos(conn):
@@ -679,8 +706,35 @@ def promo_check():
     if not row:
         return jsonify({"ok": False, "error": "Промокод не действует: его уже использовали, он закончился или введён с ошибкой"})
     off = promo_discount(row, total)
-    label = f"−{row['value']}%" if row["kind"] == "percent" else f"−{row['value']} сом"
-    return jsonify({"ok": True, "code": code, "label": label, "discount": off, "total": total - off})
+    return jsonify({"ok": True, "code": code, "label": promo_label(row), "discount": off, "total": total - off})
+
+
+@app.route("/kiosk/promo/<int:order_id>", methods=["POST"])
+def kiosk_promo(order_id):
+    """Промокод на экране терминала (или с телефона) для неоплаченного заказа."""
+    data = request.get_json(silent=True) or {}
+    conn, group_id = _group_by_token(order_id, data.get("token"))
+    if not conn:
+        return jsonify({"error": "Заказ не найден"}), 404
+    try:
+        items = conn.execute("SELECT id, total, COALESCE(discount, 0) AS discount, promo_code FROM orders "
+                             "WHERE group_id=? AND status='pending_payment' ORDER BY id", (group_id,)).fetchall()
+        if not items:
+            return jsonify({"error": "Заказ уже оплачен"}), 409
+        if any(i["promo_code"] for i in items):
+            return jsonify({"error": "К этому заказу промокод уже применён"}), 409
+        ids = [i["id"] for i in items]
+        gross = sum(i["total"] + i["discount"] for i in items)
+        try:
+            total = apply_promo(conn, data.get("code"), ids, gross)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        row = conn.execute("SELECT * FROM promo_codes WHERE code=?", (_promo_norm(data.get("code")),)).fetchone()
+        conn.commit()
+        return jsonify({"success": True, "total": total, "discount": gross - total, "label": promo_label(row),
+                        "code": row["code"], "free": total == 0})
+    finally:
+        conn.close()
 
 
 @app.route("/admin/api/promo", methods=["GET", "POST"])
@@ -947,9 +1001,14 @@ def kiosk_options(order_id):
             conn.execute("UPDATE orders SET copies=?, total=?, sides=?, print_type=?, pages=?, page_range=? WHERE id=?",
                          (copies, item_total, item_sides, ptype, pages, rng, i["id"]))
             out.append({"pages": pages, "real": real, "range": rng})
+        conn.execute("UPDATE orders SET discount=0 WHERE group_id=? AND status='pending_payment'", (group_id,))
+        promo = reapply_promo(conn, [i["id"] for i in items], total)
+        discount, label = 0, None
+        if promo:
+            total, discount, label = promo
         conn.commit()
         return jsonify({"success": True, "copies": copies, "total": total, "sides": sides or "single",
-                        "files": out})
+                        "files": out, "discount": discount, "promo": label})
     finally:
         conn.close()
 

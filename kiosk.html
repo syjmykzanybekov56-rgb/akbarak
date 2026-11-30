@@ -408,6 +408,21 @@
   .keys button.ok{background:var(--gold)}
   .keys button:active{transform:translateY(.3vh)}
   .qmcode{font-size:.8vw !important;letter-spacing:-.02vw}
+  /* промокод на экране заказа */
+  .pmov{position:fixed;inset:0;z-index:60;background:rgba(11,26,46,.55);display:grid;place-items:center}
+  .pmbox{background:#F4F6F9;border-radius:1.6vw;padding:3.4vh 2.4vw;width:64vw;box-shadow:0 3vh 8vh rgba(0,0,0,.35)}
+  .pmbox h2{margin:0 0 2vh;font:800 2.4vw/1 var(--disp);color:#14283D}
+  .pmshow{height:9vh;border-radius:1vw;background:#fff;box-shadow:inset 0 0 0 .25vw #D3DAE3;display:flex;align-items:center;
+    padding:0 1.6vw;font:800 3vw/1 var(--disp);letter-spacing:.4vw;color:#14283D}
+  .pmshow:empty::before{content:"Например, INSTA50";font-size:1.6vw;letter-spacing:0;color:#9AA7B8;font-weight:600}
+  .pmkeys{display:grid;grid-template-columns:repeat(10,1fr);gap:1vh .6vw;margin-top:2.4vh}
+  .pmkeys button{height:7.2vh;border:0;border-radius:.7vw;background:#fff;box-shadow:0 .3vh 0 #D3DAE3;font:800 1.7vw/1 var(--disp);color:#14283D}
+  .pmkeys button.w2{grid-column:span 2}
+  .pmkeys button.ok{background:var(--gold)}
+  .pmkeys button:active{transform:translateY(.3vh)}
+  .pmmsg{min-height:4vh;margin-top:1.8vh;font:700 1.4vw/1.3 var(--disp);color:#B23A3A}
+  .pmmsg.wait{color:#55657D}
+  .pmnote{margin-left:.8vw;padding:.4vh .6vw;border-radius:.5vw;background:rgba(20,40,61,.12);font-size:1.05vw;font-weight:800;color:#14283D}
   .codemsg{text-align:center;min-height:5vh;margin:2vh auto 0;max-width:34vw;font:700 1.4vw/1.3 var(--disp);color:#B23A3A}
   .codemsg.wait{color:#55657D}
   .codebox.bad span{box-shadow:inset 0 0 0 .3vw #D64545;animation:codeshake .45s}
@@ -878,6 +893,7 @@ refreshKT(); setInterval(refreshKT, 60000);
 })();
 I18N.onChange(homeQrs);
 function goHome(){
+  closePromo();
   if($('vidOv') && $('vidOv').classList.contains('on')) closeVid();
   stopFlow(); stopAttract();
   show('home'); feed($('homeSheet'));
@@ -947,6 +963,42 @@ function openSvc(key){
   show('svc');
   if(key === 'print') printToScreen(); else if(key === 'docs') docsScreen();
   else if(key === 'copyscan') copyScanPick(); else if(key === 'photo') photoScreen(); else copyScan(key);
+}
+
+/* Промокод на экране заказа: буквы и цифры, сервер проверяет и пересчитывает сумму */
+let pmVal = '', pmBusy = false;
+function openPromo(){
+  bumpTimer(); pmVal = '';
+  const rows = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+  const keys = rows.join('').split('').map(k => '<button onclick="pmKey(\'' + k + '\')">' + k + '</button>').join('') +
+    '<button class="w2" onclick="pmKey(\'⌫\')">⌫</button><button onclick="pmKey(\'-\')">-</button>' +
+    '<button class="w2 ok" onclick="pmKey(\'OK\')">Применить</button><button class="w2" onclick="closePromo()">Закрыть</button>';
+  const ov = document.createElement('div');
+  ov.className = 'pmov'; ov.id = 'pmOv';
+  ov.innerHTML = '<div class="pmbox"><h2>Промокод</h2><div class="pmshow" id="pmShow"></div>' +
+    '<div class="pmkeys">' + keys + '</div><div class="pmmsg" id="pmMsg"></div></div>';
+  ov.addEventListener('click', e => { if(e.target === ov) closePromo(); });
+  document.body.appendChild(ov);
+}
+function closePromo(){ const o = $('pmOv'); if(o) o.remove(); }
+async function pmKey(k){
+  if(pmBusy) return;
+  bumpTimer();
+  const msg = $('pmMsg');
+  if(k === '⌫'){ pmVal = pmVal.slice(0, -1); }
+  else if(k !== 'OK'){ if(pmVal.length < 24) pmVal += k; }
+  $('pmShow').textContent = pmVal;
+  if(k !== 'OK'){ msg.textContent = ''; return; }
+  if(!pmVal){ msg.className = 'pmmsg'; msg.textContent = 'Введи промокод'; return; }
+  pmBusy = true; msg.className = 'pmmsg wait'; msg.textContent = 'Проверяю…';
+  try{
+    const d = await api('/kiosk/promo/' + cur.orderId, {token: cur.token, code: pmVal});
+    cur.total = d.total; cur.promo = d.label;
+    closePromo(); drawOrder();
+    if(d.free){ cur.paid = true; stopFlow(); checkOrder(); }
+  }catch(e){
+    msg.className = 'pmmsg'; msg.textContent = '✕ ' + (/fetch|network/i.test(e.message) ? 'Нет связи с сервером' : e.message);
+  }finally{ pmBusy = false; }
 }
 
 /* Код выдачи: заказ с телефона «издалека» ждёт, пока студент подойдёт и введёт код */
@@ -1198,7 +1250,7 @@ function showOrder(d){
         [['single', 'Одна'], ['duplex', 'Две'], ['booklet', 'Брошюра']].map(([k, t]) =>
           '<button data-s="' + k + '" onclick="setSides(\'' + k + '\')">' + t + '</button>').join('') + '</div></div>' : '') +
       '<div style="display:none"><div class="sum" id="sumVal"></div></div></div>' +
-    '<div class="acts"><button class="btn main" id="payBtn" onclick="payOrder()"></button><button class="btn ghost" onclick="cancelAndHome()">Отменить</button></div></div>');
+    '<div class="acts"><button class="btn main" id="payBtn" onclick="payOrder()"></button><button class="btn ghost" id="pmBtn" onclick="openPromo()">Промокод</button><button class="btn ghost" onclick="cancelAndHome()">Отменить</button></div></div>');
   bindHold();
   drawOrder();
   paper(previewHtml(), 'pvsheet');
@@ -1400,7 +1452,8 @@ function drawOrder(){
   $('cMinus').disabled = cur.copies <= 1;
   $('cPlus').disabled = cur.copies >= 20;
   $('sumVal').innerHTML = cur.total + '<small>сом</small>';
-  $('payBtn').textContent = 'Оплатить ' + cur.total + ' сом';
+  $('payBtn').innerHTML = 'Оплатить ' + cur.total + ' сом' + (cur.promo ? '<span class="pmnote">промокод ' + esc(cur.promo) + '</span>' : '');
+  if($('pmBtn')) $('pmBtn').style.display = cur.promo ? 'none' : '';
   document.querySelectorAll('#colorSel button').forEach(b => b.classList.toggle('on', (b.dataset.c === '1') === cur.color));
   cur.files.forEach((f, n) => {
     if(!$('rf' + n)) return;
@@ -1417,7 +1470,7 @@ function drawOrder(){
 }
 /* Быстрая цена на экране, пока сервер считает точную */
 function quickTotal(){
-  if(cur.sides !== 'single') return;
+  if(cur.sides !== 'single' || cur.promo) return;     // со скидкой точную сумму считает сервер
   const unit = (CFG.prices || {})['print_' + (cur.color ? 'color' : 'bw')] || (cur.color ? 10 : 5);
   cur.pages = cur.files.reduce((a, f) => a + f.pages, 0);
   cur.total = unit * cur.pages * cur.copies;
@@ -1487,6 +1540,7 @@ function optBody(){
 }
 function applyOpts(r){
   cur.total = r.total;
+  if(r.promo) cur.promo = r.promo;
   (r.files || []).forEach((x, i) => { if(cur.files[i]) cur.files[i].pages = x.pages; });
   drawOrder();
 }
