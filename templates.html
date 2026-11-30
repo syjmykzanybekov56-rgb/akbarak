@@ -126,12 +126,12 @@
 
 <div class="pay" id="payBar"><div class="in">
   <div class="step"><button onclick="setCopies(-1)">−</button><div><output id="cVal">1</output><small>экз.</small></div><button onclick="setCopies(1)">+</button></div>
-  <button class="go" id="goBtn" onclick="order()">Распечатать за 4 сом</button>
+  <button class="go" id="goBtn" onclick="order()">Распечатать за 5 сом</button>
 </div></div>
 
 <script>
 const SERVER = "https://akbarak-production.up.railway.app";
-const PRICE = 4;   // временно (было 5)
+const PRICE = 5;
 const q = new URLSearchParams(location.search);
 const TERMINAL = q.get('t') || '';
 const KT = q.get('kt') || '';

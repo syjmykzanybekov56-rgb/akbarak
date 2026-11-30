@@ -554,7 +554,7 @@
       </div>
       <div class="tiles">
         <button class="tile" onclick="openSvc('print')">
-          <div><svg><use href="#i-print"/></svg><h2>Печать</h2><div class="price"><b>4</b> сом за стр.</div></div>
+          <div><svg><use href="#i-print"/></svg><h2>Печать</h2><div class="price"><b>5</b> сом за стр.</div></div>
           <div class="go">PDF, Word, фото<span><svg><use href="#i-arrow"/></svg></span></div>
         </button>
         <button class="tile" onclick="openSvc('copyscan')">
@@ -566,7 +566,7 @@
           <div class="go">На документы 3×4, 3.5×4.5<span><svg><use href="#i-arrow"/></svg></span></div>
         </button>
         <button class="tile" onclick="openSvc('docs')">
-          <div><svg><use href="#i-doc"/></svg><h2>Шаблоны</h2><div class="price"><b>4</b> сом за лист</div></div>
+          <div><svg><use href="#i-doc"/></svg><h2>Шаблоны</h2><div class="price"><b>5</b> сом за лист</div></div>
           <div class="go">Заявления, титульный<span><svg><use href="#i-arrow"/></svg></span></div>
         </button>
       </div>
@@ -762,7 +762,7 @@ const AD_ICONS = {
         '<path d="M70 16C86 16 92 30 84 40" stroke="#9FB2CE" stroke-width="4"/><circle cx="70" cy="16" r="3" fill="#9FB2CE"/></svg>'
 };
 const SERVICES = {
-  print: {title: "Печать", price: "ч/б 4 сом · цвет 6 сом за страницу", qrTitle: "Сканируй, чтобы распечатать",
+  print: {title: "Печать", price: "5 сом за страницу", qrTitle: "Сканируй, чтобы распечатать",
           note: "Откроется печать на сайте АкБарак",
           steps: [["i-phone", "Наведи камеру телефона на код справа"],
                   ["i-pay",   "Загрузи PDF, Word или фото и оплати онлайн"],
@@ -1021,7 +1021,7 @@ async function printToScreen(){
   const steps = [["i-phone", "Наведи камеру телефона на код справа"],
                  ["i-pay",   "Выбери файл в телефоне — он появится на этом экране"],
                  ["i-out",   "Выбери число копий здесь, оплати, и лист выйдет"]];
-  pane(BACK + head('Печать', 'ч/б 4 сом · цвет 6 сом за страницу') + stepsHtml(steps) +
+  pane(BACK + head('Печать', '5 сом за страницу') + stepsHtml(steps) +
        '<div class="wait"><div class="spin"></div>Ждём файл с телефона…</div>' +
        '<div class="lnks"><button class="switch" onclick="printOnPhone()">Удобнее всё сделать в телефоне</button>' + vidLink('print') + '</div>');
   runSteps(steps);
@@ -1680,8 +1680,7 @@ function docs(){
     cls: 'brandsheet', html: '<div class="mkbox" style="--i:0"><svg class="mk"><use href="#mark"/></svg></div><div class="wm" style="--i:1"><span class="a">Ак</span>Барак</div><div class="sl" style="--i:2">бар ак!</div>'});
   D.push({h: "Цены за страницу", p: "Оплата онлайн: МБанк, О!Деньги и другие. Сумму видно до оплаты.",
     html: '<div class="doc-h" style="--i:0">Прайс</div>' +
-          '<div class="prow" style="--i:1">Печать ч/б <b>4<small>сом</small></b></div>' +
-          '<div class="prow" style="--i:1">Печать цвет <b>6<small>сом</small></b></div>' +
+          '<div class="prow" style="--i:1">Печать <b>5<small>сом</small></b></div>' +
           '<div class="prow" style="--i:2">Копия <b>6<small>сом</small></b></div>' +
           '<div class="prow" style="--i:3">Скан в телефон <b>6<small>сом</small></b></div>'});
   NOTICES.forEach(n => D.push({h: "Новости академии", p: "Объявления деканата и студсовета — на этом экране.",

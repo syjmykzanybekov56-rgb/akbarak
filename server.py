@@ -89,7 +89,7 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
 
 # Цены считает ТОЛЬКО сервер. То, что присылает браузер, игнорируется.
 PRICES = {
-    "print_bw": 4, "print_color": 6,   # временно (было 5 и 10)
+    "print_bw": 5, "print_color": 10,
     "copy_bw": 6, "copy_color": 12,
     "scan_bw": 6, "scan_color": 12,
 }
