@@ -77,7 +77,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-11-23 v36 розовый QR Instagram на фото, защита обрезки"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-11-30 v37 печать презентаций PowerPoint (.pptx)"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -733,11 +733,18 @@ def _convert_with_wps(path, pdf_path):
 
 
 def to_printable(path):
-    """PDF и картинки печатаются как есть; DOC/DOCX/TXT переводим в PDF."""
+    """PDF и картинки печатаются как есть; DOC/DOCX/TXT/PPTX переводим в PDF."""
     ext = os.path.splitext(path)[1].lower()
     if ext in (".pdf", ".jpg", ".jpeg", ".png"):
         return path
     pdf_path = os.path.splitext(path)[0] + ".pdf"
+
+    # Презентация (.pptx): PowerPoint → WPS Презентация → LibreOffice
+    if ext in (".pptx", ".ppt"):
+        pdf = _convert_slides(path, pdf_path)
+        if pdf:
+            return pdf
+        return _convert_with_libreoffice(path, pdf_path)
 
     # 1) Microsoft Word, если установлен
     try:
@@ -762,6 +769,54 @@ def to_printable(path):
         return pdf
 
     # 3) LibreOffice (бесплатный)
+    return _convert_with_libreoffice(path, pdf_path)
+
+
+def _convert_slides(path, pdf_path):
+    """PPTX → PDF через PowerPoint или WPS Презентацию (COM). None, если их нет или не вышло."""
+    try:
+        import win32com.client
+    except Exception:
+        return None
+    for prog_id in ("PowerPoint.Application", "KWPP.Application", "Kwpp.Application", "wpp.Application"):
+        app = None
+        try:
+            app = win32com.client.DispatchEx(prog_id)
+        except Exception:
+            continue
+        try:
+            try:
+                app.DisplayAlerts = 1          # ppAlertsNone
+            except Exception:
+                pass
+            pres = app.Presentations.Open(path, True, False, False)   # (файл, ReadOnly, Untitled, WithWindow)
+            try:
+                for export in (lambda: pres.SaveAs(pdf_path, 32),       # 32 = ppSaveAsPDF
+                               lambda: pres.ExportAsFixedFormat(pdf_path, 2),
+                               lambda: pres.ExportPdf(pdf_path)):
+                    try:
+                        export()
+                    except Exception:
+                        continue
+                    if os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0:
+                        log.info("PPTX → PDF через %s", prog_id)
+                        return pdf_path
+            finally:
+                try:
+                    pres.Close()
+                except Exception:
+                    pass
+        except Exception as e:
+            log.info("%s не смог открыть презентацию: %s", prog_id, e)
+        finally:
+            try:
+                app.Quit()
+            except Exception:
+                pass
+    return None
+
+
+def _convert_with_libreoffice(path, pdf_path):
     # Отдельный профиль: если LibreOffice уже открыт (или висит окно первого запуска),
     # без него конвертация молча ничего не делает.
     prof = os.path.join(HERE, "lo_profile").replace("\\", "/")
@@ -779,7 +834,7 @@ def to_printable(path):
                 log.warning("LibreOffice (%s) ошибка: %s", soffice, e)
                 break
             if os.path.exists(pdf_path):
-                log.info("DOCX → PDF через LibreOffice")
+                log.info("%s → PDF через LibreOffice", os.path.splitext(path)[1].upper().lstrip("."))
                 return pdf_path
             out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()[:300]
             log.warning("LibreOffice попытка %d: код %s, PDF не появился. %s", attempt, r.returncode, out)

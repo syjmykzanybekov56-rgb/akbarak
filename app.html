@@ -519,7 +519,7 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
     <div class="page-sub">Загрузи файл для печати</div>
 
     <div class="upload-zone" id="upload-zone">
-      <input type="file" id="file-input" accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png" multiple onchange="handleFiles(this)">
+      <input type="file" id="file-input" accept=".pdf,.doc,.docx,.pptx,.txt,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/jpeg,image/png" multiple onchange="handleFiles(this)">
       <div class="upload-ico">📎</div>
       <div class="upload-ttl">Нажми чтобы выбрать</div>
       <div class="upload-sub">или перетащи файл сюда</div>
@@ -1346,7 +1346,7 @@ function addNotif(text){
 function handleFiles(input){
   const files = input.files;
   if(!files.length) return;
-  const icons = {pdf:'📕',doc:'📘',docx:'📘',jpg:'🖼',jpeg:'🖼',png:'🖼',txt:'📝'};
+  const icons = {pdf:'📕',doc:'📘',docx:'📘',pptx:'📙',jpg:'🖼',jpeg:'🖼',png:'🖼',txt:'📝'};
 
   if(files.length === 1){
     const file = files[0];
@@ -1392,7 +1392,7 @@ function handleFiles(input){
     const reader = new FileReader();
     reader.onload = e => loadPDF(e.target.result);
     reader.readAsArrayBuffer(file);
-  } else if(ext === 'docx' || ext === 'txt'){
+  } else if(ext === 'docx' || ext === 'txt' || ext === 'pptx'){
     // Word/TXT: показываем, сколько страниц выйдет, и сразу считаем цену
     img.style.display = 'none';
     pdf.style.display = 'none';
@@ -1404,7 +1404,7 @@ function handleFiles(input){
       if(!n){ foot.textContent = 'Число страниц посчитаем при загрузке'; return; }
       pdfTotal = n; state.pages = n;
       recalcPrint();
-      foot.innerHTML = (ext==='docx'?'Word-документ':'Текстовый файл') + ': <b>' + n + ' стр.</b> — цена посчитана по ним';
+      foot.innerHTML = (ext==='docx'?'Word-документ':ext==='pptx'?'Презентация, 1 слайд = 1 страница':'Текстовый файл') + ': <b>' + n + ' стр.</b> — цена посчитана по ним';
     });
     if(ext === 'docx') renderDocxPreview(file);
   } else {
@@ -1428,6 +1428,7 @@ async function countDocPages(file, ext){
     }
     const JSZip = await loadJSZip();
     const z = await JSZip.loadAsync(await file.arrayBuffer());
+    if(ext === 'pptx') return z.file(/^ppt\/slides\/slide\d+\.xml$/).length || null;
     const app = z.file('docProps/app.xml');
     if(app){ const m = (await app.async('string')).match(/<(?:\w+:)?Pages>(\d+)<\/(?:\w+:)?Pages>/); if(m && +m[1] > 1) return +m[1]; }
     const xml = await z.file('word/document.xml').async('string');

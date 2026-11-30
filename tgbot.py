@@ -198,7 +198,7 @@ TX = {
         "1️⃣ Нажми 📎 внизу → <b>Файл</b> и выбери документ\n"
         "2️⃣ Выбери ч/б или цвет и сколько копий\n"
         "3️⃣ Оплати — лист выйдет из терминала\n\n"
-        "📄 PDF · Word (.docx) · TXT · фото\n"
+        "📄 PDF · Word (.docx) · PowerPoint (.pptx) · TXT · фото\n"
         "💰 {prices}\n"
         "📍 Терминал: КГМА",
         "👋 Салам! Бул <b>АкБарак</b> — телефондон басып чыгаруу.\n\n"
@@ -206,7 +206,7 @@ TX = {
         "1️⃣ Төмөндөгү 📎 → <b>Файл</b> басып, документти танда\n"
         "2️⃣ Ак-кара же түстүү жана канча нуска экенин танда\n"
         "3️⃣ Төлө — барак терминалдан чыгат\n\n"
-        "📄 PDF · Word (.docx) · TXT · сүрөт\n"
+        "📄 PDF · Word (.docx) · PowerPoint (.pptx) · TXT · сүрөт\n"
         "💰 {prices}\n"
         "📍 Терминал: КММА",
         "👋 Hi! This is <b>AkBarak</b> — print from your phone.\n\n"
@@ -214,7 +214,7 @@ TX = {
         "1️⃣ Tap 📎 below → <b>File</b> and pick a document\n"
         "2️⃣ Choose B/W or colour and the number of copies\n"
         "3️⃣ Pay — the sheet comes out of the terminal\n\n"
-        "📄 PDF · Word (.docx) · TXT · photo\n"
+        "📄 PDF · Word (.docx) · PowerPoint (.pptx) · TXT · photo\n"
         "💰 {prices}\n"
         "📍 Terminal: KSMA"),
     "help": (
@@ -300,9 +300,9 @@ TX = {
                 "Файлды ачып, <b>.docx</b> же <b>PDF</b> кылып сакта да, кайра жибер.",
                 "This is an old Word format (.doc) — I can't count its pages exactly.\n"
                 "Open it and save as <b>.docx</b> or <b>PDF</b>, then send it again."),
-    "bad_ext": ("Формат {ext} не печатаю. Подойдут PDF, Word (.docx), TXT и фото.",
-                "{ext} форматын басып чыгарбайм. PDF, Word (.docx), TXT жана сүрөт болот.",
-                "I can't print {ext}. PDF, Word (.docx), TXT and photos are fine."),
+    "bad_ext": ("Формат {ext} не печатаю. Подойдут PDF, Word (.docx), PowerPoint (.pptx), TXT и фото.",
+                "{ext} форматын басып чыгарбайм. PDF, Word (.docx), PowerPoint (.pptx), TXT жана сүрөт болот.",
+                "I can't print {ext}. PDF, Word (.docx), PowerPoint (.pptx), TXT and photos are fine."),
     "too_big": ("Файл больше {mb} МБ — Telegram не даёт мне его скачать.\nЗагрузи его на сайте: akbarak.vercel.app/app.html",
                 "Файл {mb} МБдан чоң — Telegram аны жүктөп алууга бербейт.\nСайтка жүктө: akbarak.vercel.app/app.html",
                 "The file is over {mb} MB — Telegram won't let me download it.\nUpload it on the website: akbarak.vercel.app/app.html"),
@@ -746,7 +746,7 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
     ext = os.path.splitext(file_name)[1].lower()
     if ext == ".doc":
         return send(chat_id, T("doc_old", lang))
-    if ext not in (".pdf", ".docx", ".txt", ".jpg", ".jpeg", ".png"):
+    if ext not in (".pdf", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png"):
         return send(chat_id, T("bad_ext", lang, ext=esc(ext or "?")))
     if size and size > MAX_TG_MB * 1024 * 1024:
         return send(chat_id, T("too_big", lang, mb=MAX_TG_MB))
@@ -768,6 +768,8 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
         pages = H["pdf_page_count"](path)
     elif ext == ".docx":
         pages = H["docx_page_count"](path)
+    elif ext == ".pptx":
+        pages = H["pptx_page_count"](path)
     elif ext == ".txt":
         pages = H["txt_page_count"](path)
     else:

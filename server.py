@@ -29,7 +29,9 @@ import secrets
 import sqlite3
 import threading
 import time
+import re
 import uuid
+import zipfile
 from datetime import datetime, timedelta
 from functools import wraps
 
@@ -81,7 +83,7 @@ STUCK_ALERT_MIN = 10       # оплаченный заказ не напечат
 MAX_UPLOAD_MB = 25
 MAX_PAGES = 500
 MAX_SCAN_SHEETS = 30       # сколько листов можно отсканировать/скопировать за один заказ
-ALLOWED_EXT = {".pdf", ".doc", ".docx", ".txt", ".jpg", ".jpeg", ".png"}
+ALLOWED_EXT = {".pdf", ".doc", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png"}
 
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
 
@@ -391,6 +393,16 @@ def docx_page_count(path: str):
     return max(breaks + 1, int(lines / lpp + 0.5 * breaks + 0.4 + 0.5), 1)
 
 
+def pptx_page_count(path: str):
+    """Презентация PowerPoint (.pptx): один слайд — одна страница."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            n = sum(1 for name in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", name))
+        return n or None
+    except Exception:
+        return None
+
+
 def txt_page_count(path: str):
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
@@ -531,6 +543,7 @@ def upload():
                 else:
                     real = (pdf_page_count(file_path) if ext == ".pdf"
                             else docx_page_count(file_path) if ext == ".docx"
+                            else pptx_page_count(file_path) if ext == ".pptx"
                             else txt_page_count(file_path) if ext == ".txt" else None)
                     rng = page_range if len(files) == 1 else None
                     if rng:
@@ -1849,7 +1862,7 @@ def _maintenance_loop():
 import tgbot  # noqa: E402
 tgbot.register(app, {
     "db": db, "FILES_DIR": FILES_DIR, "now": now, "ago": ago, "remove": _remove,
-    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count,
+    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count,
     "parse_range": parse_range,
     "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SIDES": SIDES,
     "COLOR_ENABLED": COLOR_ENABLED, "DUPLEX_ENABLED": DUPLEX_ENABLED, "DEFAULT_TERMINAL": DEFAULT_TERMINAL,
