@@ -176,6 +176,8 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN hold INTEGER DEFAULT 0",        # 1 — заказ «издалека»: ждёт код на экране
         "ALTER TABLE orders ADD COLUMN pickup_code TEXT",              # код выдачи (4 цифры)
         "ALTER TABLE orders ADD COLUMN released_at TEXT",              # когда ввели код (место в очереди)
+        "ALTER TABLE orders ADD COLUMN promo_code TEXT",               # промокод, если был
+        "ALTER TABLE orders ADD COLUMN discount INTEGER DEFAULT 0",    # скидка по промокоду, сом
     ]:
         try:
             conn.execute(stmt)
@@ -187,6 +189,19 @@ def init_db():
             terminal_id TEXT,
             created_at TEXT,
             order_id INTEGER
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS promo_codes (
+            code TEXT PRIMARY KEY,
+            kind TEXT DEFAULT 'percent',      -- percent: скидка в %, som: скидка в сомах
+            value INTEGER,
+            max_uses INTEGER DEFAULT 1,
+            used INTEGER DEFAULT 0,
+            expires_at TEXT,
+            note TEXT,
+            active INTEGER DEFAULT 1,
+            created_at TEXT
         )
     """)
     conn.execute("""
@@ -574,6 +589,9 @@ def upload():
                 conn.execute("UPDATE kiosk_sessions SET order_id=? WHERE id=?", (order_ids[0], session_id))
             if not onsite:
                 set_hold(conn, order_ids, terminal)
+            promo = (request.form.get("promo") or "").strip()
+            if promo:
+                grand_total = apply_promo(conn, promo, order_ids, grand_total)
             conn.commit()
         except ValueError as e:
             conn.rollback()
@@ -584,10 +602,122 @@ def upload():
             conn.close()
 
         return jsonify({"success": True, "order_ids": order_ids, "order_id": order_ids[0],
-                        "group_id": group_id, "total": grand_total, "token": token})
+                        "group_id": group_id, "total": grand_total, "token": token,
+                        "free": grand_total == 0})
     except Exception as e:
         log.exception("upload")
         return jsonify({"error": str(e)}), 500
+
+
+# ─────────────────────── Промокоды ───────────────────────
+# Создаются в админке, выкладываются в Instagram. Каждый действует ограниченное число раз
+# (по умолчанию — один). Использование засчитывается сразу при оформлении заказа; если заказ
+# не оплатили за PROMO_HOLD_MIN минут, он закрывается, а промокод снова становится свободным.
+
+PROMO_HOLD_MIN = 30
+
+
+def _promo_norm(code):
+    return "".join(ch for ch in str(code or "").upper() if ch.isalnum() or ch in "-_")[:24]
+
+
+def promo_discount(row, total):
+    if row["kind"] == "som":
+        return max(0, min(total, int(row["value"] or 0)))
+    return max(0, min(total, round(total * min(100, int(row["value"] or 0)) / 100)))
+
+
+def _promo_row(conn, code):
+    return conn.execute("SELECT * FROM promo_codes WHERE code=? AND active=1 AND used < max_uses "
+                        "AND (expires_at IS NULL OR expires_at > ?)", (code, now())).fetchone()
+
+
+def apply_promo(conn, code, order_ids, grand_total):
+    """Списывает одно использование и уменьшает суммы заказов. Возвращает новую сумму.
+    ValueError — промокод не подошёл (заказ не создаётся, студент видит причину)."""
+    code = _promo_norm(code)
+    row = _promo_row(conn, code)
+    if not row:
+        raise ValueError("Промокод не действует: его уже использовали, он закончился или введён с ошибкой")
+    cur = conn.execute("UPDATE promo_codes SET used=used+1 WHERE code=? AND used < max_uses", (code,))
+    if not cur.rowcount:
+        raise ValueError("Промокод только что использовал кто-то другой")
+    left = promo_discount(row, grand_total)
+    total_off = left
+    for oid in order_ids:
+        o = conn.execute("SELECT total FROM orders WHERE id=?", (oid,)).fetchone()
+        off = min(left, o["total"])
+        left -= off
+        conn.execute("UPDATE orders SET total=total-?, discount=?, promo_code=? WHERE id=?", (off, off, code, oid))
+    new_total = grand_total - total_off
+    if new_total == 0:      # всё бесплатно — оплата не нужна
+        q = ",".join("?" * len(order_ids))
+        conn.execute(f"UPDATE orders SET status='new', payment='free', paid_at=? WHERE id IN ({q}) "
+                     "AND status='pending_payment'", (now(), *order_ids))
+    return new_total
+
+
+def release_stale_promos(conn):
+    """Неоплаченные заказы с промокодом старше PROMO_HOLD_MIN — закрываем, код освобождаем."""
+    rows = conn.execute("SELECT id, promo_code FROM orders WHERE status='pending_payment' AND promo_code IS NOT NULL "
+                        "AND created_at < ?", (ago(minutes=PROMO_HOLD_MIN),)).fetchall()
+    for code in {r["promo_code"] for r in rows}:
+        conn.execute("UPDATE promo_codes SET used=MAX(0, used-1) WHERE code=?", (code,))
+    for r in rows:
+        conn.execute("UPDATE orders SET status='rejected', promo_code=NULL WHERE id=?", (r["id"],))
+
+
+@app.route("/promo/check", methods=["GET"])
+def promo_check():
+    code = _promo_norm(request.args.get("code"))
+    total = clamp(request.args.get("total"), 0, 100000, 0)
+    conn = db()
+    try:
+        row = _promo_row(conn, code) if code else None
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"ok": False, "error": "Промокод не действует: его уже использовали, он закончился или введён с ошибкой"})
+    off = promo_discount(row, total)
+    label = f"−{row['value']}%" if row["kind"] == "percent" else f"−{row['value']} сом"
+    return jsonify({"ok": True, "code": code, "label": label, "discount": off, "total": total - off})
+
+
+@app.route("/admin/api/promo", methods=["GET", "POST"])
+@require_admin
+def admin_promo():
+    conn = db()
+    try:
+        if request.method == "POST":
+            d = request.get_json(silent=True) or {}
+            code = _promo_norm(d.get("code")) or secrets.token_hex(3).upper()
+            kind = "som" if d.get("kind") == "som" else "percent"
+            value = clamp(d.get("value"), 1, 100 if kind == "percent" else 10000, 0)
+            if not value:
+                return jsonify({"error": "Укажите размер скидки"}), 400
+            uses = clamp(d.get("max_uses"), 1, 10000, 1)
+            days = clamp(d.get("days"), 0, 365, 0)
+            exp = (datetime.now() + timedelta(days=days)).strftime(TIME_FMT) if days else None
+            try:
+                conn.execute("INSERT INTO promo_codes (code, kind, value, max_uses, expires_at, note, created_at) "
+                             "VALUES (?,?,?,?,?,?,?)", (code, kind, value, uses, exp, (d.get("note") or "")[:80], now()))
+            except sqlite3.IntegrityError:
+                return jsonify({"error": f"Промокод {code} уже есть"}), 409
+            conn.commit()
+        rows = conn.execute("SELECT * FROM promo_codes ORDER BY created_at DESC LIMIT 200").fetchall()
+        return jsonify({"promos": [dict(r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@app.route("/admin/api/promo/<code>/off", methods=["POST"])
+@require_admin
+def admin_promo_off(code):
+    conn = db()
+    conn.execute("UPDATE promo_codes SET active=0 WHERE code=?", (_promo_norm(code),))
+    conn.commit()
+    conn.close()
+    return jsonify({"success": True})
 
 
 # ─────────────────────── Кто стоит у терминала, а кто заказал издалека ───────────────────────
@@ -1956,6 +2086,8 @@ def maintenance():
         for r in old:
             _remove(r["file_path"])
             conn.execute("UPDATE orders SET file_path=NULL WHERE id=?", (r["id"],))
+        # 2а. Неоплаченные заказы с промокодом — освобождаем код через PROMO_HOLD_MIN минут
+        release_stale_promos(conn)
         # 2. Неоплаченные заказы старше суток — закрываем
         conn.execute("UPDATE orders SET status='rejected' WHERE status='pending_payment' AND created_at < ?",
                      (ago(hours=24),))

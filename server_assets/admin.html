@@ -143,6 +143,7 @@ h2{font:800 15px var(--disp);margin:22px 0 10px;letter-spacing:-.01em}
     <button data-tab="orders" class="on">Заказы <span class="badge g" id="bQueue" hidden></span></button>
     <button data-tab="overview">Обзор</button>
     <button data-tab="terms">Терминалы <span class="badge" id="bTerms" hidden></span></button>
+    <button data-tab="promo">Промокоды</button>
   </nav>
   <div class="alerts" id="alerts"></div>
 
@@ -171,6 +172,25 @@ h2{font:800 15px var(--disp);margin:22px 0 10px;letter-spacing:-.01em}
     <h2>Заказы сегодня по часам</h2>
     <div class="card chart" id="hoursChart"></div>
     <div class="foot" id="allTime"></div>
+  </section>
+
+  <!-- ПРОМОКОДЫ -->
+  <section id="tab-promo" hidden>
+    <div class="card">
+      <h2 style="margin-top:0">Новый промокод</h2>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <input id="pmCode" class="inp" placeholder="Код (пусто — придумаю сам)" maxlength="24" style="text-transform:uppercase;flex:1 1 200px">
+        <input id="pmValue" class="inp" type="number" min="1" placeholder="Скидка" style="width:110px">
+        <select id="pmKind" class="inp"><option value="percent">%</option><option value="som">сом</option></select>
+        <input id="pmUses" class="inp" type="number" min="1" value="1" title="Сколько раз можно использовать" style="width:90px">
+        <span style="font-size:13px;opacity:.7">раз</span>
+        <select id="pmDays" class="inp"><option value="0">без срока</option><option value="1">1 день</option><option value="3">3 дня</option><option value="7">7 дней</option><option value="30">30 дней</option></select>
+        <button class="btn navy" id="pmAdd">Создать</button>
+      </div>
+      <div style="font-size:13px;opacity:.7;margin-top:8px">100% — печать бесплатно. Код засчитывается при оформлении заказа; если заказ не оплатили за 30 минут, код снова свободен.</div>
+    </div>
+    <h2>Все промокоды</h2>
+    <div class="card"><table class="svc" id="pmList"></table></div>
   </section>
 
   <!-- ТЕРМИНАЛЫ -->
@@ -221,7 +241,8 @@ paintSound();
 /* ── вкладки ── */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   tab=b.dataset.tab; document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
-  ['orders','overview','terms'].forEach(t=>$('tab-'+t).hidden = t!==tab);
+  ['orders','overview','terms','promo'].forEach(t=>$('tab-'+t).hidden = t!==tab);
+  if(tab==='promo') loadPromo();
   if(tab==='overview') drawOverview();
   if(tab==='terms') loadTg();
 });
@@ -489,6 +510,34 @@ $('refreshBtn').onclick = ()=>{ refresh(); toast('Обновлено'); };
 drawChips(); refresh();
 setInterval(()=>{ if(!document.hidden) refresh(); }, 5000);
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refresh(); });
+/* ── промокоды ── */
+async function loadPromo(){
+  try{
+    const d = await api('/admin/api/promo');
+    $('pmList').innerHTML = '<tr><th>Код</th><th>Скидка</th><th>Использован</th><th>До</th><th></th></tr>' +
+      (d.promos.length ? d.promos.map(p => {
+        const left = p.active && p.used < p.max_uses && !(p.expires_at && p.expires_at < new Date().toISOString().slice(0,19).replace('T',' '));
+        return `<tr style="${left ? '' : 'opacity:.45'}"><td><b>${H(p.code)}</b></td>` +
+          `<td>${p.kind === 'som' ? H(p.value) + ' сом' : H(p.value) + '%'}</td>` +
+          `<td>${H(p.used)} из ${H(p.max_uses)}</td><td>${p.expires_at ? H(p.expires_at.slice(5,16)) : '—'}</td>` +
+          `<td>${left ? `<button class="btn ghost" data-pmoff="${H(p.code)}">Выключить</button>` : (p.active ? 'закончился' : 'выключен')}</td></tr>`;
+      }).join('') : '<tr><td colspan="5" class="empty">Промокодов пока нет</td></tr>');
+    $('pmList').querySelectorAll('[data-pmoff]').forEach(b => b.onclick = async () => {
+      if(!confirm('Выключить промокод ' + b.dataset.pmoff + '?')) return;
+      try{ await api('/admin/api/promo/' + encodeURIComponent(b.dataset.pmoff) + '/off', {method:'POST'}); loadPromo(); }
+      catch(e){ toast(e.message, true); }
+    });
+  }catch(e){ toast(e.message, true); }
+}
+$('pmAdd').onclick = async () => {
+  const body = {code: $('pmCode').value.trim(), value: +$('pmValue').value, kind: $('pmKind').value,
+                max_uses: +$('pmUses').value || 1, days: +$('pmDays').value};
+  if(!body.value){ toast('Укажите размер скидки', true); return; }
+  try{
+    await api('/admin/api/promo', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    toast('Промокод создан'); $('pmCode').value = ''; $('pmValue').value = ''; loadPromo();
+  }catch(e){ toast(e.message, true); }
+};
 })();
 </script>
 </body>

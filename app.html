@@ -356,6 +356,14 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
 .menu-panel{border-left:none;box-shadow:-10px 0 30px rgba(0,0,0,.15)}
 .sec-ttl{color:var(--gray);letter-spacing:.5px;text-transform:none;font-size:13px;font-weight:600}
 .theme-val{margin-left:auto;font-size:12px;color:var(--gray);font-weight:700}
+/* промокод */
+.promo{display:flex;gap:8px;margin:14px 20px 0}
+.promo input{flex:1;min-width:0;height:46px;border-radius:12px;border:1.5px solid rgba(var(--fg),.15);background:transparent;
+  color:inherit;font:700 16px/1 inherit;font-family:inherit;padding:0 14px;text-transform:uppercase;letter-spacing:1px}
+.promo button{height:46px;padding:0 16px;border-radius:12px;border:0;background:#E0B44C;color:#14283D;font:800 15px/1 inherit;font-family:inherit}
+.promo-msg{margin:8px 20px 16px;font-size:13px;font-weight:700;min-height:18px}
+.promo-msg.ok{color:#2FA36B}.promo-msg.bad{color:#E05555}
+.promo-was{font-size:14px;font-weight:700;text-decoration:line-through;opacity:.5;min-height:0}
 </style>
 <script>
 // Telegram Mini App: сайт открыт внутри бота @PrintKGMA_bot (кнопка «АкБарак» / меню бота)
@@ -633,7 +641,14 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
     <div class="pay-amount-wrap">
       <div class="pay-amount-lbl">К ОПЛАТЕ</div>
       <div class="pay-amount" id="v-pay-print">5 <span>сом</span></div>
+      <div class="promo-was" id="promo-was"></div>
     </div>
+    <div class="promo">
+      <input id="promo-in" placeholder="Промокод" autocomplete="off" autocapitalize="characters" maxlength="24"
+             onkeydown="if(event.key==='Enter')applyPromo()">
+      <button onclick="applyPromo()" id="promo-btn">Применить</button>
+    </div>
+    <div class="promo-msg" id="promo-msg"></div>
     <div class="sec-ttl">Способ оплаты</div>
     <div class="pay-methods">
       <button class="pay-method" onclick="submitPrint('gopay')">
@@ -1712,6 +1727,31 @@ function recalcPrint(){
     detail = state.pages+' стр × '+state.copies+' коп × '+state.price+' сом'+files;
   document.getElementById('v-detail').textContent=detail;
   document.getElementById('v-pay-print').innerHTML=t+' <span>сом</span>';
+  if(state.promo) applyPromo(true);
+}
+// Промокод: сервер проверяет и считает скидку; использование засчитывается при оформлении заказа
+async function applyPromo(silent){
+  const inp = document.getElementById('promo-in'), msg = document.getElementById('promo-msg'), was = document.getElementById('promo-was');
+  const code = (inp.value || state.promo || '').trim().toUpperCase();
+  const nFiles = Math.max(1, (document.getElementById('file-input')?.files?.length) || 1);
+  const t = priceFor(state.pages) * state.copies * nFiles;
+  if(!code){ state.promo = ''; was.textContent = ''; msg.textContent = ''; return; }
+  try{
+    const d = await (await fetch(SERVER + '/promo/check?code=' + encodeURIComponent(code) + '&total=' + t)).json();
+    if(!d.ok){
+      state.promo = ''; was.textContent = '';
+      document.getElementById('v-pay-print').innerHTML = t + ' <span>сом</span>';
+      if(!silent){ msg.className = 'promo-msg bad'; msg.textContent = d.error || 'Промокод не действует'; }
+      return;
+    }
+    state.promo = d.code;
+    was.textContent = d.discount ? t + ' сом' : '';
+    document.getElementById('v-pay-print').innerHTML = d.total + ' <span>сом</span>';
+    msg.className = 'promo-msg ok';
+    msg.textContent = '✓ Промокод ' + d.code + ': ' + d.label + (d.total === 0 ? ' — печать бесплатно' : '');
+  }catch(e){
+    if(!silent){ msg.className = 'promo-msg bad'; msg.textContent = 'Нет связи с сервером, попробуй ещё раз'; }
+  }
 }
 // ID-карта / паспорт: две стороны на одном листе, цена как за один лист
 function setIdCopy(btn,on){ setPill(btn); cstate.idcard=on; document.getElementById('cpages-row').style.display=on?'none':''; recalcCopy(); }
@@ -1753,6 +1793,11 @@ async function sendOrder(url, opts){
 
 async function finishOrder(data, type){
   rememberOrder(data.order_id, data.token);
+  if(data.free){                       // промокод покрыл всю сумму — оплата не нужна
+    document.getElementById('loading').classList.remove('show');
+    state.promo = '';
+    return openStatus(data.order_id, data.token);
+  }
   const ok = await goToGoPayCheckout(data.order_id);
   document.getElementById('loading').classList.remove('show');
   if(!ok) return;            // остаёмся на экране оплаты
@@ -1794,6 +1839,7 @@ async function submitPrint(payment){
 
   if(TERMINAL) fd.append('terminal', TERMINAL);
   if(KT) fd.append('kt', KT);
+  if(state.promo) fd.append('promo', state.promo);
 
   const data = await sendOrder('/upload',{method:'POST',body:fd});
   if(!data){ document.getElementById('loading').classList.remove('show'); return; }
