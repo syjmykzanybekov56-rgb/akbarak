@@ -345,6 +345,7 @@ function drawAlerts(){
   const off = S.terminals.filter(t=>!t.online).map(t=>t.id);
   const badP = S.terminals.filter(t=>t.online && t.printer!=='ok');
   if(off.length) a.push(['bad','terms',`🔴 Не на связи: ${off.join(', ')}`]);
+  S.terminals.filter(t=>(t.hosts||[]).length>1).forEach(t=>a.push(['bad','terms',`⚠ ${t.id}: под одним номером ${t.hosts.length} компьютера`]));
   badP.forEach(t=>a.push(['bad','terms',`🖨 ${t.id}: ${t.printer}`]));
   if(q.failed) a.push(['bad','failed',`⚠ Ошибки печати: ${q.failed}`]);
   if(q.refunds) a.push(['warn','refund',`↩ Нужен возврат: ${q.refunds}`]);
@@ -396,6 +397,10 @@ function drawOverview(){
 }
 function bar(label,pct,txt){const c=pct<=10?'var(--bad)':pct<=25?'#d98a00':'var(--ok)';
   return `<div class="ln"><span>${label}</span><b>${txt}</b></div><div style="height:8px;border-radius:4px;background:rgba(127,127,127,.18);overflow:hidden;margin:2px 0 6px"><i style="display:block;height:100%;width:${Math.max(2,Math.min(100,pct))}%;background:${c}"></i></div>`;}
+function hostsHtml(t){const hs=t.hosts||[];
+  if(hs.length>1) return `<div class="ln"><span style="color:var(--bad)">⚠ Под этим номером</span><b style="color:var(--bad)">${hs.length} компьютера: ${hs.map(h=>H(h.host)).join(', ')}</b></div>
+    <div class="ln" style="border:0"><span style="color:var(--bad)">На одном из них слетел номер терминала, поэтому данные в карточке скачут и заказы могут печататься не там. Откройте его в AnyDesk и запустите setup.bat с правильным номером.</span></div>`;
+  return hs.length?`<div class="ln"><span>Компьютер</span><b>${H(hs[0].host)}</b></div>`:'';}
 function supHtml(t){const s=t.supplies||{};let h='';
   if(s.paper_left!=null) h+=bar('Бумага (≈ по счётчику)',s.paper_left*100/(s.paper_loaded||1),`~${s.paper_left} из ${s.paper_loaded} листов`);
   else h+='<div class="ln"><span>Бумага</span><b style="opacity:.6">нажмите «Загрузил бумагу»</b></div>';
@@ -431,13 +436,14 @@ function copyText(t){
 function drawTerms(){
   const sel=$('termSel'), cur=sel.value;
   sel.innerHTML='<option value="">Все терминалы</option>'+S.terminals.map(t=>`<option${t.id===cur?' selected':''}>${H(t.id)}</option>`).join('');
-  if(!S.terminals.length){ $('terms').innerHTML='<div class="empty">Терминалы ещё не выходили на связь. Запустите 2_ZAPUSK_PECHATI.bat на ноутбуке.</div>'; return; }
-  $('terms').innerHTML = S.terminals.map(t=>`<div class="card t">
+  if(!S.terminals.length){ $('terms')._h=''; $('terms').innerHTML='<div class="empty">Терминалы ещё не выходили на связь. Запустите 2_ZAPUSK_PECHATI.bat на ноутбуке.</div>'; return; }
+  const html = S.terminals.map(t=>`<div class="card t">
     <div class="top"><i class="dot${t.online?' on':''}"></i><div class="nm">${H(t.id)}</div><div style="flex:1"></div>
       <span class="st ${t.online?'printed':'failed'}">${t.online?'на связи':'НЕ НА СВЯЗИ'}</span></div>
     <div class="ln" style="margin-top:10px"><span>Принтер</span><b style="color:${t.printer==='ok'?'var(--ok)':'var(--bad)'}">${t.printer==='ok'?'готов':H(t.printer)}</b></div>
     <div class="ln"><span>Цвет</span><b>${t.color===0?'только ч/б (цвет скрыт)':t.color===1?'цветной':'неизвестно'}</b></div>
-    <div class="ln"><span>Последний сигнал</span><b>${H(t.last_seen)}</b></div>
+    <div class="ln"><span>Последний сигнал</span><b data-ls="${H(t.id)}"></b></div>
+    ${hostsHtml(t)}
     ${supHtml(t)}
     <div class="ln"><span>Заказов сегодня</span><b>${t.today}</b></div>
     <div class="ln"><span>За 30 дней</span><b>${t.orders} шт · ${fmt(t.revenue)} сом</b></div>
@@ -447,11 +453,18 @@ function drawTerms(){
       <button class="btn ghost" data-paper="${H(t.id)}">📄 Загрузил бумагу</button>
       <button class="btn ghost" data-ink="${H(t.id)}" data-kind="${t.color===0?'toner':'ink'}">💧 ${t.color===0?'Заменил картридж':'Заправил чернила'}</button>
       ${t.color!==0?`<button class="btn ghost" data-cmd="nozzle" data-t="${H(t.id)}">🔎 Проверка дюз</button><button class="btn ghost" data-cmd="clean" data-t="${H(t.id)}">🧽 Прочистка дюз</button>`:''}
-      <button class="btn ghost" data-cmd="kiosk_off" data-t="${H(t.id)}">🔓 Свернуть экран</button><button class="btn ghost" data-cmd="update" data-t="${H(t.id)}">♻ Обновить программу</button><button class="btn ghost" data-cmd="kiosk_on" data-t="${H(t.id)}">🔒 Вернуть экран</button>
+    </div>
+    <div class="acts">
+      <button class="btn ghost" data-cmd="kiosk_off" data-t="${H(t.id)}">🔓 Свернуть экран</button><button class="btn ghost" data-cmd="kiosk_on" data-t="${H(t.id)}">🔒 Вернуть экран</button><button class="btn ghost" data-cmd="update" data-t="${H(t.id)}">♻ Обновить программу</button>
       ${t.anydesk
         ? `<button class="btn ghost" data-anydesk="${H(t.anydesk)}" title="Открыть терминал в AnyDesk">🖥 Экран ↗</button>`
         : `<a class="btn ghost" href="https://akbarak.vercel.app/kiosk.html?t=${encodeURIComponent(t.id)}" target="_blank" rel="noopener" title="AnyDesk ещё не подключён — откроется веб-версия экрана" style="text-decoration:none">Экран ↗</a>`}
     </div></div>`).join('');
+  // Перерисовываем только если что-то правда поменялось: раньше карточки пересоздавались каждые 5 с,
+  // кнопки под пальцем подменялись, и нажатие «Вернуть экран» могло попасть в соседнюю кнопку.
+  const ls = ()=>$('terms').querySelectorAll('[data-ls]').forEach(e=>{ const t=S.terminals.find(x=>x.id===e.dataset.ls); e.textContent=t?t.last_seen:'—'; });
+  if(html === $('terms')._h){ ls(); return; }
+  $('terms')._h = html; $('terms').innerHTML = html; ls();
   $('terms').querySelectorAll('[data-anydesk]').forEach(b=>b.onclick=()=>openAnyDesk(b.dataset.anydesk));
   $('terms').querySelectorAll('[data-paper]').forEach(b=>b.onclick=async()=>{
     const n=prompt('Сколько листов сейчас в лотке принтера '+b.dataset.paper+'?','100'); if(!n) return;

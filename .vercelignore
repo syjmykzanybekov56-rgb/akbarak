@@ -1,0 +1,11 @@
+# Vercel раздаёт только сайт. Код сервера, банк вопросов «Ак сынак» и админка туда не нужны.
+*.py
+__pycache__
+sinak_bank.json
+server_assets
+Procfile
+requirements.txt
+README.md
+terminal/*.py
+terminal/*.ps1
+terminal/*.pdf

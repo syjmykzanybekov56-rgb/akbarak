@@ -1642,11 +1642,47 @@ def admin_printer_cmd(terminal_id):
     return jsonify({"success": True})
 
 
+# Какие компьютеры отчитываются под каждым номером терминала: {терминал: {компьютер: (время, версия)}}.
+# Если под одним номером шлют сигналы два компьютера (на втором слетел номер и он взял kgma-1
+# по умолчанию), они по очереди перезаписывают состояние — в админке «прыгают» цвет, принтер,
+# кнопки, а заказы одного терминала может напечатать другой. Ловим это и предупреждаем.
+TERM_HOSTS = {}
+_HOST_CONFLICT_ALERTED = set()
+HOST_WINDOW = 120   # секунд
+
+
+def _note_host(terminal, host, version):
+    host = (host or "старая версия программы (без имени ПК)")[:60]
+    t = time.time()
+    seen = TERM_HOSTS.setdefault(terminal, {})
+    seen[host] = (t, (version or "")[:40])
+    for h in [h for h, (ts, _) in seen.items() if t - ts > HOST_WINDOW]:
+        del seen[h]
+    if len(seen) > 1:
+        if terminal not in _HOST_CONFLICT_ALERTED:
+            _HOST_CONFLICT_ALERTED.add(terminal)
+            notify(f"⚠️ Под номером терминала {terminal} работают сразу {len(seen)} компьютера: "
+                   f"{', '.join(seen)}.\nНа одном из них слетел номер терминала. Заказы могут печататься "
+                   "не там. Откройте этот компьютер в AnyDesk и запустите setup.bat с правильным номером.")
+    else:
+        _HOST_CONFLICT_ALERTED.discard(terminal)
+
+
+def _hosts_of(terminal):
+    t = time.time()
+    return [{"host": h, "version": v} for h, (ts, v) in (TERM_HOSTS.get(terminal) or {}).items()
+            if t - ts <= HOST_WINDOW]
+
+
 @app.route("/heartbeat", methods=["POST"])
 @require_worker
 def heartbeat():
     data = request.get_json(silent=True) or {}
     terminal = (data.get("terminal") or DEFAULT_TERMINAL)[:40]
+    try:
+        _note_host(terminal, data.get("host"), data.get("version"))
+    except Exception:
+        log.exception("note host")
     printer = (data.get("printer_status") or "")[:200] or None
     conn = db()
     prev = conn.execute("SELECT printer_status FROM terminals WHERE id=?", (terminal,)).fetchone()
@@ -2031,7 +2067,8 @@ def admin_summary():
         st = terminals_rev.get(t["id"], {"orders": 0, "revenue": 0, "today": 0})
         term_out.append({"id": t["id"], "online": online, "printer": t["printer_status"] or "ok", "color": t.get("color"),
                          "last_seen": ls.strftime("%d.%m %H:%M:%S") if ls else "—", **st,
-                         "supplies": sup.get(t["id"]), "cmd_result": t.get("cmd_result"), "anydesk": t.get("anydesk")})
+                         "supplies": sup.get(t["id"]), "cmd_result": t.get("cmd_result"), "anydesk": t.get("anydesk"),
+                         "hosts": _hosts_of(t["id"])})
     q = {r["status"]: r["c"] for r in queue}
     return jsonify({
         "now": local_now.strftime("%d.%m.%Y %H:%M"),

@@ -24,6 +24,7 @@
 
 import logging
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -77,7 +78,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-12-01 v41 презентации быстрее: сжатый PDF, части без пауз"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-02 v42 сервер видит имя ПК: ловим два компьютера под одним номером"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -493,7 +494,8 @@ CUR_STATUS = {"v": "ok"}   # последнее состояние принте�
 
 def send_heartbeat(status):
     global CMD_RESULT
-    body = {"terminal": TERMINAL_ID, "printer_status": status, "color": printer_is_color()}
+    body = {"terminal": TERMINAL_ID, "printer_status": status, "color": printer_is_color(),
+            "host": socket.gethostname(), "version": VERSION[:40]}
     ad = anydesk_id()
     if ad:
         body["anydesk"] = ad
@@ -1798,6 +1800,10 @@ def install_photo_libs():
 
 def main():
     log.info("🖨 АкБарак авто-печать запущена (версия %s). Терминал: %s, принтер: %s", VERSION, TERMINAL_ID, PRINTER_NAME)
+    if not os.getenv("AKBARAK_TERMINAL"):
+        log.warning("⚠ Номер терминала НЕ задан на этом компьютере (%s) — взят %s по умолчанию. "
+                    "Если это второй терминал, запустите setup.bat и введите его номер, иначе он будет "
+                    "печатать чужие заказы.", socket.gethostname(), TERMINAL_ID)
     log.info("SumatraPDF: %s", "найден" if os.path.exists(SUMATRA) else "НЕ НАЙДЕН!")
     _so = find_soffice()
     log.info("LibreOffice (печать Word): %s", _so[0] if _so else "НЕ НАЙДЕН — DOC/DOCX печататься не будут")
