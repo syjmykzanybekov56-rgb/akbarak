@@ -24,6 +24,7 @@
 
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -78,7 +79,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-12-02 v42 сервер видит имя ПК: ловим два компьютера под одним номером"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-04 v43 обновления с сервера АкБарак (GitHub закрыт)"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -512,12 +513,79 @@ def send_heartbeat(status):
     if cmd in ("kiosk_off", "kiosk_on"):
         CMD_RESULT = kiosk_control(cmd)
     elif cmd == "update":
-        # start_worker.bat при каждом перезапуске скачивает свежую программу с GitHub
+        # Свежую программу берём с нашего сервера (GitHub закрыт), потом перезапуск, когда нет печати
         CMD_RESULT = f"♻ перезапускаюсь за обновлением (сейчас {VERSION[:16]})"
-        log.info("Команда из админки: обновиться — перезапуск через 15 секунд")
-        threading.Timer(15, lambda: os._exit(0)).start()
+        log.info("Команда из админки: обновиться — скачиваю и перезапускаюсь, когда закончится печать")
+
+        def _upd():
+            self_update()
+            UPDATE_READY.set()
+        threading.Thread(target=_upd, daemon=True).start()
     elif cmd:
         CMD_RESULT = printer_service(cmd)
+
+
+# ─────────────────────── Самообновление ───────────────────────
+# Репозиторий кода закрытый: свежие файлы программы терминал берёт с нашего сервера по своему ключу.
+# Новую версию скачиваем в фоне, а перезапускаемся только когда ничего не печатается.
+UPDATE_READY = threading.Event()
+UPDATE_CHECK_EVERY = 15 * 60
+
+
+def _fetch_code(name, marker):
+    try:
+        r = session.get(f"{SERVER}/terminal/file/{name}", timeout=60)
+    except Exception as e:
+        log.debug("обновление %s: %s", name, e)
+        return None
+    if r.status_code != 200 or marker.encode("utf-8") not in r.content:
+        return None
+    return r.content
+
+
+def _replace_file(name, data):
+    path = os.path.join(HERE, name)
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return False
+    except OSError:
+        pass
+    tmp = path + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return True
+
+
+def self_update():
+    """Скачивает свежие print_worker.py, photo_sheet.py, mkassa_relay.py. True — если вышла новая версия воркера."""
+    newer = False
+    try:
+        data = _fetch_code("print_worker.py", "VERSION =")
+        if data:
+            m = re.search(rb'^VERSION = "([^"]*)"', data, re.M)
+            if m and m.group(1).decode("utf-8", "replace") != VERSION:
+                _replace_file("print_worker.py", data)
+                log.info("♻ Скачана новая версия программы: %s", m.group(1).decode("utf-8", "replace"))
+                newer = True
+        for name, marker in (("photo_sheet.py", "def make_sheet"), ("mkassa_relay.py", "VERSION =")):
+            data = _fetch_code(name, marker)
+            if data and _replace_file(name, data):
+                log.info("♻ Обновлён файл %s", name)
+                newer = newer or name == "photo_sheet.py"
+    except Exception as e:
+        log.warning("Самообновление не удалось: %s", e)
+    return newer
+
+
+def self_update_loop():
+    time.sleep(90)
+    while not UPDATE_READY.is_set():
+        if self_update():
+            UPDATE_READY.set()
+            break
+        time.sleep(UPDATE_CHECK_EVERY)
 
 
 KIOSK_OFF_FLAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kiosk_off.txt")
@@ -1854,7 +1922,11 @@ def main():
             beat_wake.clear()
 
     threading.Thread(target=heartbeat_loop, daemon=True).start()
+    threading.Thread(target=self_update_loop, daemon=True).start()
     while True:
+        if UPDATE_READY.is_set():
+            log.info("♻ Перезапуск ради обновления (печать не идёт)")
+            os._exit(0)
         try:
             refresh_printer()                 # сменили принтер по умолчанию — подхватываем сразу
             status = stable_printer_status()

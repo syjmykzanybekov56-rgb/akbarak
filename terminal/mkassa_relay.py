@@ -6,12 +6,13 @@
 """
 import logging
 import os
+import re
 import sys
 import time
 
 import requests
 
-VERSION = "2026-11-11 relay v1"
+VERSION = "2026-12-04 relay v2 обновления с сервера"
 SERVER = "https://akbarak-production.up.railway.app"
 PREFIX = "https://api.mkassa.kg/api/partners/"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,6 +31,26 @@ def load_key():
     return ""
 
 
+def self_update(s):
+    """Свежий mkassa_relay.py берём с нашего сервера (GitHub закрыт). True — скачана новая версия."""
+    try:
+        r = s.get(f"{SERVER}/terminal/file/mkassa_relay.py", timeout=60)
+        if r.status_code != 200 or b"VERSION =" not in r.content:
+            return False
+        m = re.search(rb'^VERSION = "([^"]*)"', r.content, re.M)
+        if not m or m.group(1).decode("utf-8", "replace") == VERSION:
+            return False
+        path = os.path.join(HERE, "mkassa_relay.py")
+        with open(path + ".new", "wb") as f:
+            f.write(r.content)
+        os.replace(path + ".new", path)
+        log.info("Скачана новая версия канала: %s — перезапуск", m.group(1).decode("utf-8", "replace"))
+        return True
+    except Exception as e:
+        log.debug("обновление: %s", e)
+        return False
+
+
 def main():
     key = load_key()
     log.info("Канал МБанк %s. Имя: %s. Ключ: %s", VERSION, NAME, "есть" if key else "НЕТ worker_key.txt!")
@@ -41,7 +62,12 @@ def main():
     s = requests.Session()
     s.headers["X-Worker-Key"] = key
     ok_said = False
+    next_update = time.time() + 120
     while True:
+        if time.time() > next_update:
+            next_update = time.time() + 15 * 60
+            if self_update(s):
+                sys.exit(0)
         try:
             r = s.get(f"{SERVER}/mkassa/relay/next", params={"terminal": NAME}, timeout=40)
             if r.status_code == 204:

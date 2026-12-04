@@ -8,7 +8,7 @@ Add-Type -AssemblyName Microsoft.VisualBasic
 Add-Type -AssemblyName System.Windows.Forms
 
 $Dir = 'C:\akbarak'
-$Raw = 'https://raw.githubusercontent.com/syjmykzanybekov56-rgb/akbarak/main/terminal'
+$Raw = 'https://akbarak-production.up.railway.app/terminal/file'
 $Tmp = Join-Path $env:TEMP 'akbarak-setup'
 New-Item -ItemType Directory -Force -Path $Dir, $Tmp | Out-Null
 Start-Transcript -Path (Join-Path $Dir 'setup-log.txt') -Append | Out-Null
@@ -18,10 +18,10 @@ function Step($t) { Write-Host ''; Write-Host "=== $t ===" -ForegroundColor Cyan
 function Ok($t)   { Write-Host "  OK: $t" -ForegroundColor Green }
 function Warn($t) { Write-Host "  !! $t" -ForegroundColor Yellow; $script:Problems += $t }
 
-function Get-File($url, $out) {
+function Get-File($url, $out, $hdr = @{}) {
     for ($i = 1; $i -le 3; $i++) {
         try {
-            Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing -TimeoutSec 900
+            Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing -TimeoutSec 900 -Headers $hdr
             if ((Test-Path $out) -and (Get-Item $out).Length -gt 0) { return $true }
         } catch { Write-Host "  попытка $i не удалась: $($_.Exception.Message)"; Start-Sleep 5 }
     }
@@ -70,7 +70,7 @@ $KioskAuto = ($ans -eq 'Yes')
 # ───────────── 1. Файлы АкБарак ─────────────
 Step '1/8 Файлы АкБарак'
 foreach ($f in 'print_worker.py', 'photo_sheet.py', 'start_worker.bat', 'start_kiosk.bat', 'mkassa_relay.py', 'start_mbank.bat') {
-    if (Get-File "$Raw/$f" (Join-Path $Dir $f)) { Ok $f } else { Warn "Не скачался файл $f" }
+    if (Get-File "$Raw/$f" (Join-Path $Dir $f) @{ 'X-Worker-Key' = $Key }) { Ok $f } else { Warn "Не скачался файл $f (проверьте ключ терминала)" }
 }
 if ($Key) { [IO.File]::WriteAllText($keyFile, $Key); Ok 'worker_key.txt сохранён' }
 [Environment]::SetEnvironmentVariable('AKBARAK_TERMINAL', $TermId, 'Machine')

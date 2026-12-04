@@ -1349,6 +1349,37 @@ def _relay_ok():
     return bool(k) and any(x and secrets.compare_digest(k, x) for x in (MKASSA_RELAY_KEY, WORKER_KEY))
 
 
+# ─────────────────────── Файлы программы терминала ───────────────────────
+# Репозиторий закрытый, поэтому терминалы берут обновления отсюда, а не с GitHub.
+# Код программы отдаём только по ключу терминала; установщик (setup) — всем.
+TERMINAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "terminal")
+TERMINAL_PUBLIC = {"setup.bat", "setup.ps1"}
+TERMINAL_PRIVATE = {"print_worker.py", "photo_sheet.py", "mkassa_relay.py",
+                    "start_worker.bat", "start_kiosk.bat", "start_mbank.bat"}
+
+
+def _terminal_key_ok():
+    k = request.headers.get("X-Worker-Key") or ""
+    keys = [x for x in (WORKER_KEY, MKASSA_RELAY_KEY, ADMIN_KEY) if x]
+    if not keys:          # ключи на сервере не заданы — как require_worker, пускаем (переход)
+        return True
+    return bool(k) and any(secrets.compare_digest(k, x) for x in keys)
+
+
+@app.route("/terminal/file/<name>", methods=["GET"])
+def terminal_file(name):
+    if name not in TERMINAL_PUBLIC and name not in TERMINAL_PRIVATE:
+        return ("", 404)
+    if name in TERMINAL_PRIVATE and not _terminal_key_ok():
+        return ("", 404)
+    path = os.path.join(TERMINAL_DIR, name)
+    if not os.path.isfile(path):
+        return ("", 404)
+    resp = send_file(path, mimetype="text/plain; charset=utf-8", max_age=0)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/mkassa/relay/next", methods=["GET"])
 def mkassa_relay_next():
     """Ноутбук терминала (в КР) забирает запрос к MKassa. Пустой ответ — заданий нет.
