@@ -79,7 +79,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-12-04 v43 обновления с сервера АкБарак (GitHub закрыт)"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-07 v44 картинки на A4 печатаются через PDF (не пустой лист)"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -453,6 +453,37 @@ def prepare_photo(src, kind, oid):
     except Exception as e:
         log.warning("Не удалось усилить цвета фото: %s", e)
     img.save(out, "JPEG", quality=95, dpi=(300, 300))
+    return out
+
+
+def image_to_a4_pdf(src, oid):
+    """Картинка → PDF на лист A4 (300 dpi, поля 5 мм, по центру, без обрезки).
+    Поворот по EXIF, прозрачность — на белом фоне, CMYK/16 бит — в обычный RGB."""
+    from PIL import Image, ImageOps
+    img = Image.open(src)
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGB", img.size, "white")
+        bg.paste(img, mask=img.split()[-1])
+        img = bg
+    else:
+        img = img.convert("RGB")
+    W, H = 2480, 3508                                   # A4 при 300 dpi
+    if img.width > img.height:                          # горизонтальная картинка — лист тоже горизонтально
+        W, H = H, W
+    m = 59                                              # 5 мм
+    img.thumbnail((W - 2 * m, H - 2 * m), Image.LANCZOS)
+    if img.width < (W - 2 * m) * 0.5 and img.height < (H - 2 * m) * 0.5:   # маленькую — увеличиваем
+        k = min((W - 2 * m) / img.width, (H - 2 * m) / img.height)
+        img = img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))), Image.LANCZOS)
+    page = Image.new("RGB", (W, H), "white")
+    page.paste(img, ((W - img.width) // 2, (H - img.height) // 2))
+    if W > H:
+        page = page.rotate(90, expand=True)            # в принтер идёт книжный лист A4
+    out = os.path.join(tempfile.gettempdir(), f"akbarak_img_{oid}.pdf")
+    page.save(out, "PDF", resolution=300.0)
+    log.info("Заказ #%s: картинка %s → PDF A4", oid, os.path.basename(src))
     return out
 
 
@@ -1598,6 +1629,16 @@ def handle_print(oid, order):
                     _remove(ready)
         if not printable.lower().endswith(".pdf"):
             sides = "single"              # картинка — одна страница
+            # JPG/PNG на обычный лист: SumatraPDF с некоторыми картинками (CMYK, прозрачный PNG,
+            # огромное разрешение, поворот из EXIF) выдавал пустой лист. Делаем из картинки PDF A4.
+            try:
+                pdf = image_to_a4_pdf(printable, oid)
+                if pdf:
+                    if printable != src:
+                        _remove(printable)
+                    printable = pdf
+            except Exception as e:
+                log.warning("Заказ #%s: не смог сделать PDF из картинки (%s) — печатаю как есть", oid, e)
         if sides == "booklet":
             try:
                 booklet = make_booklet(printable, order.get("page_range"))
