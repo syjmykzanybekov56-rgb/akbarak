@@ -809,11 +809,14 @@ def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
             send_photos(chat_id, img, T("preview_cap", lang, n=pages), kb)
     multi = len(before) >= 1
     m = None
-    if not multi and use_widget(chat_id):            # интерактивная карточка (HTML-виджет), пока для владельца
+    if not multi and use_widget(chat_id):            # интерактивная карточка (HTML-виджет)
         LAST_ERROR["text"] = ""
         m = tg("sendWidget", chat_id=chat_id, html=tg_widget.html(lang), caption=f"🧾 {d['file_name']}"[:200],
                chat_data=widget_state(d, lang), allow_queries=True)
-        if not m and is_owner(chat_id):              # тест у владельца — сразу показываем, что ответил Telegram
+        if not m and "NOT_ALLOWED" in (LAST_ERROR["text"] or "").upper():
+            WIDGET_PAUSE["until"] = time.time() + 3600
+            log.warning("Виджеты пока не пускают — час работаем обычными чеками")
+        if not m and is_owner(chat_id):              # у владельца — сразу показываем, что ответил Telegram
             send(chat_id, "⚠️ Виджет не отправился: <code>" + esc(LAST_ERROR["text"] or "нет ответа") +
                  "</code>\nПоказываю обычный чек.")
         if m:
@@ -1167,10 +1170,17 @@ def my_orders(chat_id, lang="ru"):
 
 
 # ─────────────────────── Интерактивная карточка (HTML-виджет) ───────────────────────
-WIDGETS = os.getenv("TG_WIDGETS", "off")   # off — выкл. (Telegram пока не пускает обычных ботов: INPUT_MEDIA_WIDGET_NOT_ALLOWED), owner — только владельцу, all — всем
+# Bot API 10.4: виджеты в личном чате с ботом уже работают в обычном Telegram для всех ботов.
+# TG_WIDGETS: all (по умолчанию; старое значение off тоже = all) — всем, owner — только владельцу, never — выключить совсем.
+WIDGETS = (os.getenv("TG_WIDGETS") or "all").strip().lower()
+if WIDGETS == "off":
+    WIDGETS = "all"
+WIDGET_PAUSE = {"until": 0}   # если Telegram отказал (NOT_ALLOWED и т.п.) — час шлём обычный чек, потом пробуем снова
 
 
 def use_widget(chat_id):
+    if WIDGETS == "never" or time.time() < WIDGET_PAUSE["until"]:
+        return False
     return WIDGETS == "all" or (WIDGETS == "owner" and is_owner(chat_id))
 
 
@@ -1188,7 +1198,8 @@ def on_widget_query(q):
     msg_id = q.get("message_id")
     code = (q.get("data") or "")[:64]
     lang = get_lang(chat_id, (q.get("from") or {}).get("language_code"))
-    answer = lambda: tg("answerWidgetQuery", widget_query_id=q["id"], data="ok")
+    tg("answerWidgetQuery", widget_query_id=q["id"], data="ok")   # сразу: Telegram ждёт ответ не дольше 15 с
+    answer = lambda: None
     conn = H["db"]()
     row = conn.execute("SELECT * FROM tg_drafts WHERE chat_id=? AND msg_id=?", (str(chat_id), msg_id)).fetchone()
     conn.close()
@@ -1257,6 +1268,8 @@ def widget_orders(ids, event):
 def on_update(u):
     if "widget_query" in u:
         return on_widget_query(u["widget_query"])
+    if "shared_widget_query" in u:     # пересланных виджетов у нас нет — просто отвечаем, чтобы не было TIMEOUT
+        return tg("answerWidgetQuery", widget_query_id=u["shared_widget_query"]["id"])
     if "callback_query" in u:
         return on_callback(u["callback_query"])
     m = u.get("message") or {}
@@ -1373,7 +1386,7 @@ def cleanup():
 
 # ─────────────────────── Регистрация в Flask ───────────────────────
 
-ALLOWED_UPDATES = ["message", "callback_query", "widget_query"]
+ALLOWED_UPDATES = ["message", "callback_query", "widget_query", "shared_widget_query"]
 
 
 def _ensure_updates():
