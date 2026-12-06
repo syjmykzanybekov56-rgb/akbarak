@@ -809,6 +809,11 @@ def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
             send_photos(chat_id, img, T("preview_cap", lang, n=pages), kb)
     multi = len(before) >= 1
     m = None
+    if multi and use_widget(chat_id):
+        log.info("Виджет: не отправляю — в корзине у %s уже %d неоплаченных файлов", chat_id, len(before))
+        if is_owner(chat_id):
+            send(chat_id, f"ℹ️ Карточка-виджет приходит только когда в корзине один файл. Сейчас там ещё {len(before)} "
+                          "неоплаченных — нажмите «Очистить» в корзине и пришлите файл заново.")
     if not multi and use_widget(chat_id):            # интерактивная карточка (HTML-виджет)
         LAST_ERROR["text"] = ""
         m = tg("sendWidget", chat_id=chat_id, html=tg_widget.html(lang), caption=f"🧾 {d['file_name']}"[:200],
@@ -820,6 +825,7 @@ def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
             send(chat_id, "⚠️ Виджет не отправился: <code>" + esc(LAST_ERROR["text"] or "нет ответа") +
                  "</code>\nПоказываю обычный чек.")
         if m:
+            log.info("Виджет: карточка отправлена в чат %s", chat_id)
             conn = H["db"]()
             conn.execute("UPDATE tg_drafts SET widget=1 WHERE id=?", (d["id"],))
             conn.commit()
