@@ -83,7 +83,13 @@ STUCK_ALERT_MIN = 10       # оплаченный заказ не напечат
 MAX_UPLOAD_MB = 25
 MAX_PAGES = 500
 MAX_SCAN_SHEETS = 30       # сколько листов можно отсканировать/скопировать за один заказ
-ALLOWED_EXT = {".pdf", ".doc", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png"}
+ALLOWED_EXT = {".pdf", ".doc", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
+HEIC_EXT = (".heic", ".heif")          # фото с iPhone — при загрузке сразу переводим в JPG
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()             # Pillow научится открывать HEIC (в т.ч. под видом .jpg)
+except Exception:
+    pass
 
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
 
@@ -341,6 +347,20 @@ def pdf_page_count(path: str):
     try:
         return len(PdfReader(path).pages)
     except Exception:
+        return None
+
+
+def heic_to_jpg(path: str):
+    """HEIC/HEIF (iPhone) → JPG рядом с файлом. Возвращает путь к JPG или None, если не вышло."""
+    try:
+        from PIL import Image, ImageOps
+        out = os.path.splitext(path)[0] + ".jpg"
+        with Image.open(path) as im:
+            ImageOps.exif_transpose(im).convert("RGB").save(out, "JPEG", quality=95)
+        _remove(path)
+        return out
+    except Exception as e:
+        log.warning("HEIC не перевёлся в JPG (%s): %s", os.path.basename(path), e)
         return None
 
 
@@ -602,9 +622,16 @@ def upload():
                 file_path = os.path.join(FILES_DIR, f"{uuid.uuid4().hex}{ext}")
                 file.save(file_path)
                 saved.append(file_path)
+                fname = file.filename
+                if ext in HEIC_EXT:          # фото с iPhone → JPG, дальше как обычное фото
+                    jpg = heic_to_jpg(file_path)
+                    if not jpg:
+                        raise ValueError("Фото с iPhone (HEIC) не открылось. Сделайте скриншот фото и отправьте его.")
+                    saved.append(jpg)
+                    file_path, ext, fname = jpg, ".jpg", os.path.splitext(fname)[0] + ".jpg"
                 bad = check_upload(file_path)
                 if bad:
-                    raise ValueError(f"{file.filename}: {bad}" if len(files) > 1 else bad)
+                    raise ValueError(f"{fname}: {bad}" if len(files) > 1 else bad)
 
                 file_sides = sides
                 if ext in (".jpg", ".jpeg", ".png"):
@@ -633,7 +660,7 @@ def upload():
                     "INSERT INTO orders (file_name, file_path, print_type, pages, copies, total, payment, "
                     "page_range, status, created_at, group_id, terminal_id, order_type, photo_format, access_token, "
                     "sides) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (file.filename, file_path, print_type, pages, copies, total, payment, rng, status,
+                    (fname, file_path, print_type, pages, copies, total, payment, rng, status,
                      now(), group_id, terminal, order_type, photo_format or None, token, file_sides))
                 order_ids.append(cur.lastrowid)
             if session_id:
@@ -2303,7 +2330,7 @@ def _maintenance_loop():
 import tgbot  # noqa: E402
 tgbot.register(app, {
     "db": db, "FILES_DIR": FILES_DIR, "now": now, "ago": ago, "remove": _remove,
-    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold, "check_upload": check_upload,
+    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold, "check_upload": check_upload, "heic_to_jpg": heic_to_jpg,
     "parse_range": parse_range,
     "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SIDES": SIDES,
     "COLOR_ENABLED": COLOR_ENABLED, "DUPLEX_ENABLED": DUPLEX_ENABLED, "DEFAULT_TERMINAL": DEFAULT_TERMINAL,

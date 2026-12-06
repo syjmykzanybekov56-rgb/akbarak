@@ -753,7 +753,7 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
     ext = os.path.splitext(file_name)[1].lower()
     if ext == ".doc":
         return send(chat_id, T("doc_old", lang))
-    if ext not in (".pdf", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png"):
+    if ext not in (".pdf", ".docx", ".pptx", ".txt", ".jpg", ".jpeg", ".png", ".heic", ".heif"):
         return send(chat_id, T("bad_ext", lang, ext=esc(ext or "?")))
     if size and size > MAX_TG_MB * 1024 * 1024:
         return send(chat_id, T("too_big", lang, mb=MAX_TG_MB))
@@ -771,6 +771,14 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
     except Exception as e:
         log.error("download: %s", e)
         return send(chat_id, T("dl_fail", lang))
+    if ext in (".heic", ".heif"):                     # фото с iPhone → JPG
+        jpg = H["heic_to_jpg"](path) if H.get("heic_to_jpg") else None
+        if not jpg:
+            H["remove"](path)
+            if wait:
+                tg("deleteMessage", chat_id=chat_id, message_id=wait["message_id"])
+            return send(chat_id, "⚠️ Фото с iPhone (HEIC) не открылось. Отправьте его как фото (не файлом) или скриншотом.")
+        path, ext, file_name, is_photo = jpg, ".jpg", os.path.splitext(file_name)[0] + ".jpg", True
     bad = H["check_upload"](path) if H.get("check_upload") else None   # не берём оплату за то, что не напечатается
     if bad:
         H["remove"](path)

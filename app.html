@@ -527,7 +527,7 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
     <div class="page-sub">Загрузи файл для печати</div>
 
     <div class="upload-zone" id="upload-zone">
-      <input type="file" id="file-input" accept=".pdf,.doc,.docx,.pptx,.txt,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/jpeg,image/png" multiple onchange="handleFiles(this)">
+      <input type="file" id="file-input" accept=".pdf,.doc,.docx,.pptx,.txt,.jpg,.jpeg,.png,.heic,.heif,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/jpeg,image/png,image/heic,image/heif" multiple onchange="handleFiles(this)">
       <div class="upload-ico">📎</div>
       <div class="upload-ttl">Нажми чтобы выбрать</div>
       <div class="upload-sub">или перетащи файл сюда</div>
@@ -878,7 +878,7 @@ body{background:var(--bg);display:flex;justify-content:center;font-family:'Golos
       <div class="instr-step"><div class="step-num">3</div><div class="step-txt">После оплаты забери готовые фото у принтера</div></div>
     </div>
     <div class="upload-zone" id="photo-zone">
-      <input type="file" id="photo-input" accept="image/jpeg,image/png,image/jpg" onchange="handlePhoto(this)">
+      <input type="file" id="photo-input" accept="image/jpeg,image/png,image/jpg,image/heic,image/heif,.heic,.heif" onchange="handlePhoto(this)">
       <div class="upload-ico">📸</div>
       <div class="upload-ttl">Выбери фото</div>
       <div class="upload-sub">JPG, PNG · до 10 МБ</div>
@@ -1369,7 +1369,7 @@ function addNotif(text){
 function handleFiles(input){
   const files = input.files;
   if(!files.length) return;
-  const icons = {pdf:'📕',doc:'📘',docx:'📘',pptx:'📙',jpg:'🖼',jpeg:'🖼',png:'🖼',txt:'📝'};
+  const icons = {pdf:'📕',doc:'📘',docx:'📘',pptx:'📙',jpg:'🖼',jpeg:'🖼',png:'🖼',heic:'🖼',heif:'🖼',txt:'📝'};
 
   if(files.length === 1){
     const file = files[0];
