@@ -102,13 +102,7 @@ def edit(chat_id, msg_id, text, kb=None):
     data = {"chat_id": chat_id, "message_id": msg_id, "text": text, "parse_mode": "HTML",
             "disable_web_page_preview": True}
     data["reply_markup"] = {"inline_keyboard": kb or []}
-    r = tg("editMessageText", **data)
-    if r is None and "no text in the message" in (LAST_ERROR.get("text") or ""):
-        # карточка файла — это фото с подписью (предпросмотр + чек): меняем подпись
-        data.pop("text"), data.pop("disable_web_page_preview")
-        data["caption"] = text[:1024]
-        r = tg("editMessageCaption", **data)
-    return r
+    return tg("editMessageText", **data)
 
 
 def esc(s):
@@ -141,7 +135,7 @@ def render_pages(path, idxs, width=900):
         return []
 
 
-def send_photos(chat_id, images, caption=None, kb=None, html=False):
+def send_photos(chat_id, images, caption=None, kb=None):
     """Одна картинка — sendPhoto (можно с кнопкой), несколько — альбом."""
     if not TOKEN or not images:
         return None
@@ -149,9 +143,7 @@ def send_photos(chat_id, images, caption=None, kb=None, html=False):
         if len(images) == 1:
             data = {"chat_id": chat_id}
             if caption:
-                data["caption"] = caption[:1024]
-                if html:
-                    data["parse_mode"] = "HTML"
+                data["caption"] = caption
             if kb:
                 import json
                 data["reply_markup"] = json.dumps({"inline_keyboard": kb})
@@ -336,9 +328,6 @@ TX = {
     "booklet": ("брошюра", "брошюра", "booklet"),
     "s_single": ("1 сторона", "1 жагы", "1 side"), "s_duplex": ("2 стороны", "2 жагы", "2 sides"),
     "s_booklet": ("Брошюра", "Брошюра", "Booklet"),
-    "back_btn": ("← Назад", "← Артка", "← Back"),
-    "pages_btn": ("👁 Посмотреть страницы", "👁 Беттерди көрүү", "👁 View pages"),
-    "range_btn": ("📑 Печатать не все страницы", "📑 Айрым беттерди басуу", "📑 Print only some pages"),
     "copies": ("Копий", "Нуска", "Copies"),
     "terminal": ("Терминал", "Терминал", "Terminal"),
     "change": ("сменить", "алмаштыруу", "change"),
@@ -579,24 +568,12 @@ def draft_total(d):
     return H["order_total"]("print", "color" if d["color"] else "bw", d["sides"], d["pages"], d["copies"])
 
 
-def draft_kb(d, lang, multi=False, more=False):
-    """Компактный чек: переключатели цвета и сторон, копии + ⚙️, оплата + ✕.
-    multi=True — файлов несколько: оплата одна, в корзине внизу. more=True — экран ⚙️ (страницы, терминал, превью)."""
+def draft_kb(d, lang, multi=False):
+    """multi=True — файлов несколько: оплата одна, в корзине внизу.
+    Не больше 6 рядов: формат/цвет, стороны или размер фото, копии, страницы+терминал, оплата, бесплатно/отмена."""
     i = d["id"]
     kb = []
     som = T("som", lang)
-    real = d.get("real_pages") or d["pages"]
-    is_pdf = (d.get("file_path") or "").lower().endswith(".pdf")
-    if more:
-        if real > 1 and not photo_fmt(d):
-            kb.append([btn(f"📑 {d['page_range']} → {T('all_pages', lang).replace('📑 ', '')}", f"d:{i}:allpages") if d.get("page_range") else
-                       btn(T("range_btn", lang), f"d:{i}:range")])
-        if len(terminal_ids()) > 1:
-            kb.append([btn(f"📍 {d['terminal']} ⇄", f"d:{i}:term")])
-        if is_pdf and real > 1:
-            kb.append([btn(T("pages_btn", lang), f"d:{i}:preview")])
-        kb.append([btn(T("back_btn", lang), f"d:{i}:back")])
-        return kb
     sel = lambda on, text: ("✓ " + text) if on else text
     cur = d.get("photo") or ""
     if is_image(d) and H["color_ok"](d["terminal"]):
@@ -608,26 +585,32 @@ def draft_kb(d, lang, multi=False, more=False):
         if cur in DOC_KEYS:
             kb.append([btn(sel(cur == k, DOC_LABEL[k][0]), f"d:{i}:ph_{k}", style="primary" if cur == k else None)
                        for k in DOC_KEYS])
+    if H["color_ok"](d["terminal"]) and not photo_fmt(d):
+        kb.append([btn(sel(not d["color"], "⚫ " + T("BW", lang)), f"d:{i}:bw", style="primary" if not d["color"] else None),
+                   btn(sel(d["color"], "🎨 " + T("COLOR", lang)), f"d:{i}:color", style="primary" if d["color"] else None)])
+    if H["DUPLEX_ENABLED"] and d["pages"] > 1 and not photo_fmt(d):
+        kb.append([btn(sel(d["sides"] == k, T("s_" + k, lang)), f"d:{i}:s_{k}", style="primary" if d["sides"] == k else None)
+                   for k in ("single", "duplex", "booklet")])
+    kb.append([btn("−", f"d:{i}:minus", off=d["copies"] <= 1), btn(f"× {d['copies']}", off=True),
+               btn("+", f"d:{i}:plus", off=d["copies"] >= 20)])
     row = []
-    if H["color_ok"](d["terminal"]) and not photo_fmt(d):     # один переключатель Ч/Б ⇄ Цвет
-        row.append(btn((("🎨 " + T("COLOR", lang)) if d["color"] else ("⚫ " + T("BW", lang))) + " ⇄",
-                       f"d:{i}:{'bw' if d['color'] else 'color'}"))
-    if H["DUPLEX_ENABLED"] and d["pages"] > 1 and not photo_fmt(d):   # 1 сторона → 2 стороны → брошюра
-        row.append(btn("📄 " + T("s_" + d["sides"], lang) + " ⇄", f"d:{i}:s_next"))
+    real = d.get("real_pages") or d["pages"]
+    if real > 1 and not photo_fmt(d):
+        row.append(btn(("📑 " + d["page_range"]) if d.get("page_range") else T("all_pages", lang),
+                       f"d:{i}:{'allpages' if d.get('page_range') else 'range'}"))
+    if len(terminal_ids()) > 1:
+        row.append(btn(f"📍 {d['terminal']}", f"d:{i}:term"))
     if row:
         kb.append(row)
-    cp = [btn("−", f"d:{i}:minus", off=d["copies"] <= 1), btn(f"× {d['copies']}", off=True),
-          btn("+", f"d:{i}:plus", off=d["copies"] >= 20)]
-    if (real > 1 and not photo_fmt(d)) or len(terminal_ids()) > 1:
-        cp.append(btn("⚙️", f"d:{i}:more"))
-    kb.append(cp)
     if multi:
-        kb.append([btn(T("in_cart", lang), off=True), btn("✕", f"d:{i}:cancel", style="danger")])
+        kb.append([btn(T("in_cart", lang), off=True), btn("✖", f"d:{i}:cancel", style="danger")])
         return kb
-    kb.append([btn(f"💳 {T('pay', lang)} · {draft_total(d)} {som}", f"d:{i}:pay", style="success"),
-               btn("✕", f"d:{i}:cancel", style="danger")])
+    kb.append([btn(f"💳 {T('pay', lang)} · {draft_total(d)} {som}", f"d:{i}:pay", style="success")])
     if is_owner(d.get("chat_id")):
-        kb.append([btn(T("free_short", lang), f"d:{i}:free", style="primary")])
+        kb.append([btn(T("free_short", lang), f"d:{i}:free", style="primary"),
+                   btn(T("cancel_short", lang), f"d:{i}:cancel", style="danger")])
+    else:
+        kb.append([btn(T("cancel_short", lang), f"d:{i}:cancel", style="danger")])
     return kb
 
 
@@ -819,7 +802,11 @@ def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
     conn.close()
     if wait:
         tg("deleteMessage", chat_id=chat_id, message_id=wait["message_id"])
-    img = render_pages(path, [0]) if path.lower().endswith(".pdf") else []   # первая страница — картинкой чека
+    if path.lower().endswith(".pdf"):                 # предпросмотр первой страницы
+        img = render_pages(path, [0])
+        if img:
+            kb = [[btn(T("preview_all", lang), f"d:{d['id']}:preview")]] if pages > 1 else None
+            send_photos(chat_id, img, T("preview_cap", lang, n=pages), kb)
     multi = len(before) >= 1
     m = None
     if multi and use_widget(chat_id):
@@ -844,10 +831,6 @@ def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
             conn.commit()
             conn.close()
             d["widget"] = 1
-            if img:                                   # у виджета своя карточка — превью отдельно
-                send_photos(chat_id, img, T("preview_cap", lang, n=pages))
-    if not m and img and not d.get("widget"):         # одно сообщение: первая страница + чек + кнопки
-        m = send_photos(chat_id, img, draft_text(d, lang), draft_kb(d, lang, multi), html=True)
     if not m:
         m = send(chat_id, draft_text(d, lang), draft_kb(d, lang, multi))
     if m:
@@ -937,16 +920,8 @@ def on_callback(cq):
         d["copies"] = min(20, d["copies"] + 1)
     elif action == "minus":
         d["copies"] = max(1, d["copies"] - 1)
-    elif action == "s_next" and H["DUPLEX_ENABLED"]:
-        order = list(H["SIDES"])
-        d["sides"] = order[(order.index(d["sides"]) + 1) % len(order)] if d["sides"] in order else order[0]
     elif action.startswith("s_") and H["DUPLEX_ENABLED"] and action[2:] in H["SIDES"]:
         d["sides"] = action[2:]
-    elif action == "more":
-        edit(chat_id, msg_id, draft_text(d, lang), draft_kb(d, lang, more=True))
-        return tg("answerCallbackQuery", callback_query_id=cq["id"])
-    elif action == "back":
-        pass
     elif action == "term":
         terms = terminal_ids()
         i = terms.index(d["terminal"]) if d["terminal"] in terms else -1
