@@ -1179,7 +1179,7 @@ def my_orders(chat_id, lang="ru"):
 # Bot API 10.4: виджеты в личном чате с ботом уже работают в обычном Telegram для всех ботов.
 # TG_WIDGETS: all (по умолчанию; старое значение off тоже = all) — всем, owner — только владельцу, never — выключить совсем.
 WIDGETS = (os.getenv("TG_WIDGETS") or "all").strip().lower()
-if WIDGETS not in ("owner", "never"):    # off, false, 0, опечатки — всё считаем «всем»
+if WIDGETS != "never":    # off, owner, false, 0, опечатки — всё считаем «всем»; выключает только never
     WIDGETS = "all"
 WIDGET_PAUSE = {"until": 0}   # если Telegram отказал (NOT_ALLOWED и т.п.) — час шлём обычный чек, потом пробуем снова
 
@@ -1328,11 +1328,11 @@ def on_update(u):
         return send_reply_kb(chat_id, price_list(lang), lang)
     if text.startswith("/lang") or act == "kb_lang":
         return send(chat_id, T("lang_pick", lang), lang_kb())
-    if text.startswith("/widget") and is_owner(chat_id):     # диагностика карточки-виджета для владельца
+    if text.startswith("/widget"):     # диагностика карточки-виджета (без секретов)
         left = int(WIDGET_PAUSE["until"] - time.time())
         return send(chat_id, f"🔧 Виджет: режим <b>{WIDGETS}</b> (TG_WIDGETS={esc(os.getenv('TG_WIDGETS') or 'не задана')})\n"
                              f"Пауза после отказа Telegram: {max(0, left)} с\n"
-                             f"Владелец: {'да' if is_owner(chat_id) else 'нет'} · use_widget: {use_widget(chat_id)}\n"
+                             f"Ваш chat_id: {chat_id} · владелец: {'да' if is_owner(chat_id) else 'нет'} · use_widget: {use_widget(chat_id)}\n"
                              f"Неоплаченных файлов в корзине: {len(open_drafts(chat_id))}\n"
                              f"Последняя ошибка Telegram: <code>{esc(LAST_ERROR['text'] or '—')}</code>")
     if text.startswith("/start"):
