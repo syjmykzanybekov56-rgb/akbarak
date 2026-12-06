@@ -26,6 +26,13 @@ if exist "%~dp0kiosk_off.txt" (
   timeout /t 5 /nobreak >nul
   goto loop
 )
+REM Если экран уже открыт (второй запуск этого файла или Chrome остался висеть) — не открываем ещё одно окно:
+REM иначе каждые 3 секунды поверх открывается новый экран и он мигает белым.
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"name='chrome.exe' or name='msedge.exe'\" | Where-Object { $_.CommandLine -like '*chrome-kiosk*' }) { exit 1 } else { exit 0 }" >nul 2>&1
+if errorlevel 1 (
+  timeout /t 5 /nobreak >nul
+  goto loop
+)
 start "" /wait "%BROWSER%" %FLAGS% "%URL%"
 timeout /t 3 /nobreak >nul
 goto loop
