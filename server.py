@@ -344,6 +344,54 @@ def pdf_page_count(path: str):
         return None
 
 
+def check_upload(path: str):
+    """Проверка файла сразу при загрузке, ДО оплаты: чтобы студент не заплатил за то, что не напечатается.
+    Картинку приводим к обычному виду (поворот по EXIF, прозрачность → белый фон, CMYK → RGB),
+    формат файла не меняем. Возвращает текст ошибки для студента или None."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".jpg", ".jpeg", ".png"):
+        try:
+            from PIL import Image, ImageOps
+            Image.MAX_IMAGE_PIXELS = 200_000_000
+            with Image.open(path) as im:
+                im.load()
+                img = ImageOps.exif_transpose(im)
+                fmt = "PNG" if ext == ".png" else "JPEG"
+                if img.mode in ("RGBA", "LA", "P", "PA"):
+                    img = img.convert("RGBA")
+                    bg = Image.new("RGB", img.size, "white")
+                    bg.paste(img, mask=img.split()[-1])
+                    img = bg
+                else:
+                    img = img.convert("RGB")
+                if max(img.size) > 6000:
+                    img.thumbnail((6000, 6000), Image.LANCZOS)
+            img.save(path, fmt, **({"quality": 95} if fmt == "JPEG" else {}))
+        except Exception as e:
+            log.warning("Картинка не открылась (%s): %s", os.path.basename(path), e)
+            return ("Фото не открывается — возможно, это HEIC/WEBP или файл повреждён. "
+                    "Сделайте скриншот фото или отправьте его как PDF.")
+        return None
+    if ext == ".pdf":
+        if not PdfReader:
+            return None
+        try:
+            r = PdfReader(path)
+            if r.is_encrypted and not r.decrypt(""):
+                return "PDF защищён паролем — его нельзя напечатать. Снимите пароль или сохраните файл заново."
+            if len(r.pages) == 0:
+                return "В PDF нет страниц."
+        except Exception as e:
+            log.warning("PDF не открылся (%s): %s", os.path.basename(path), e)
+            return "PDF повреждён и не открывается. Сохраните его заново и попробуйте ещё раз."
+    if ext in (".docx", ".pptx"):
+        import zipfile
+        if not zipfile.is_zipfile(path):
+            return ("Файл повреждён или это старый формат с другим расширением. "
+                    "Откройте его и сохраните заново как DOCX/PPTX или PDF.")
+    return None
+
+
 _DOCX_EM_PER_CHAR = 0.52     # средняя ширина буквы в долях кегля (подобрано по реальным рефератам)
 _DOCX_LINE_K = 1.26          # высота «одинарной» строки в долях кегля
 
@@ -554,6 +602,9 @@ def upload():
                 file_path = os.path.join(FILES_DIR, f"{uuid.uuid4().hex}{ext}")
                 file.save(file_path)
                 saved.append(file_path)
+                bad = check_upload(file_path)
+                if bad:
+                    raise ValueError(f"{file.filename}: {bad}" if len(files) > 1 else bad)
 
                 file_sides = sides
                 if ext in (".jpg", ".jpeg", ".png"):
@@ -2252,7 +2303,7 @@ def _maintenance_loop():
 import tgbot  # noqa: E402
 tgbot.register(app, {
     "db": db, "FILES_DIR": FILES_DIR, "now": now, "ago": ago, "remove": _remove,
-    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold,
+    "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold, "check_upload": check_upload,
     "parse_range": parse_range,
     "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SIDES": SIDES,
     "COLOR_ENABLED": COLOR_ENABLED, "DUPLEX_ENABLED": DUPLEX_ENABLED, "DEFAULT_TERMINAL": DEFAULT_TERMINAL,

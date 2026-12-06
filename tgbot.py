@@ -771,6 +771,12 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
     except Exception as e:
         log.error("download: %s", e)
         return send(chat_id, T("dl_fail", lang))
+    bad = H["check_upload"](path) if H.get("check_upload") else None   # не берём оплату за то, что не напечатается
+    if bad:
+        H["remove"](path)
+        if wait:
+            tg("deleteMessage", chat_id=chat_id, message_id=wait["message_id"])
+        return send(chat_id, "⚠️ " + esc(bad))
     if ext == ".pdf":
         pages = H["pdf_page_count"](path)
     elif ext == ".docx":
