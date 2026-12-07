@@ -104,6 +104,8 @@ SHEET_PRICES = {"bw": 8, "color": 18}
 # Брошюра — цена за ЛИСТ (4 страницы: по 2 с каждой стороны, сгиб пополам)
 BOOKLET_PRICES = {"bw": 10, "color": 18}
 SIDES = ("single", "duplex", "booklet")   # односторонняя / двусторонняя / брошюра
+# Текст, вставленный сообщением в боте (оформляем в Word по ГОСТу) — цена за страницу
+TEXT_PRICES = {"bw": 8, "color": 13}
 PHOTO_PRICES = [  # (подстрока в названии формата, цена)
     ("паспорт", 50), ("документ", 50),
     ("10×15", 15), ("10x15", 15),
@@ -2338,7 +2340,7 @@ tgbot.register(app, {
     "db": db, "FILES_DIR": FILES_DIR, "now": now, "ago": ago, "remove": _remove,
     "order_total": order_total, "pdf_page_count": pdf_page_count, "docx_page_count": docx_page_count, "pptx_page_count": pptx_page_count, "set_hold": set_hold, "check_upload": check_upload, "heic_to_jpg": heic_to_jpg,
     "parse_range": parse_range,
-    "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SHEET_PRICES": SHEET_PRICES, "BOOKLET_PRICES": BOOKLET_PRICES, "SIDES": SIDES,
+    "txt_page_count": txt_page_count, "gopay": PAY, "gopay_fallback": gopay, "sync_payment": sync_payment, "PRICES": PRICES, "SHEET_PRICES": SHEET_PRICES, "BOOKLET_PRICES": BOOKLET_PRICES, "TEXT_PRICES": TEXT_PRICES, "SIDES": SIDES,
     "COLOR_ENABLED": COLOR_ENABLED, "DUPLEX_ENABLED": DUPLEX_ENABLED, "DEFAULT_TERMINAL": DEFAULT_TERMINAL,
     "MAX_PAGES": MAX_PAGES, "SITE_URL": SITE_URL, "STATUS_RU": STATUS_RU, "admin_ok": _admin_key_ok, "color_ok": color_ok,
     "photo_price": photo_price,

@@ -427,6 +427,19 @@ TX.update({
     "m_scan": ("🔍 Скан и копия", "🔍 Скан жана көчүрмө", "🔍 Scan & copy"),
     "m_tpl": ("📝 Шаблоны", "📝 Үлгүлөр", "📝 Templates"),
     "m_photo": ("📸 Фото", "📸 Сүрөт", "📸 Photo"),
+    "m_text": ("✍️ Напечатать текст", "✍️ Текстти басып чыгаруу", "✍️ Print text"),
+    "m_text_txt": (
+        "✍️ <b>Напечатать текст</b>\n\nНет файла? Просто <b>вставь текст сюда сообщением</b> — я оформлю его "
+        "в документ: Times New Roman 14, интервал 1,5, отступ абзаца, поля по ГОСТу.\n\n"
+        "💰 <b>{p} сом</b> за страницу\n\nДлинный текст можно прислать несколькими сообщениями подряд.",
+        "✍️ <b>Текстти басып чыгаруу</b>\n\nФайл жокпу? <b>Текстти бул жерге билдирүү менен жибер</b> — мен аны "
+        "документ кылып жасайм: Times New Roman 14, интервал 1,5, абзац чегинүүсү, ГОСТ боюнча талаалар.\n\n"
+        "💰 Бир бет — <b>{p} сом</b>\n\nУзун текстти бир нече билдирүү менен катары жиберсе болот.",
+        "✍️ <b>Print text</b>\n\nNo file? Just <b>paste the text here as a message</b> — I'll lay it out as a "
+        "document: Times New Roman 14, 1.5 spacing, paragraph indent, standard margins.\n\n"
+        "💰 <b>{p} som</b> per page\n\nA long text can be sent as several messages in a row."),
+    "text_added": ("✍️ Добавил к тексту — теперь {n} стр.", "✍️ Текстке коштум — эми {n} бет.",
+                   "✍️ Added to the text — now {n} pages."),
     "m_back": ("◀ Назад", "◀ Артка", "◀ Back"),
     "m_tpl_open": ("📝 Открыть шаблоны", "📝 Үлгүлөрдү ачуу", "📝 Open templates"),
     "m_print_txt": (
@@ -482,7 +495,8 @@ TX.update({
 
 def menu_kb(lang):
     return [[btn(T("m_print", lang), "m:0:print"), btn(T("m_scan", lang), "m:0:scan")],
-            [btn(T("m_tpl", lang), "m:0:tpl"), btn(T("m_photo", lang), "m:0:photo")]]
+            [btn(T("m_tpl", lang), "m:0:tpl"), btn(T("m_photo", lang), "m:0:photo")],
+            [btn(T("m_text", lang), "m:0:text")]]
 
 
 def menu_card(action, lang):
@@ -511,6 +525,8 @@ def menu_card(action, lang):
                 [[btn(T("m_tpl_open", lang), url=f"{H['SITE_URL']}/templates.html")], back])
     if action == "photo":
         return T("m_photo_txt", lang), [back]
+    if action == "text":
+        return T("m_text_txt", lang, p=(H.get("TEXT_PRICES") or {}).get("bw", 8)), [back]
     return T("menu_q", lang), menu_kb(lang)
 
 
@@ -660,6 +676,9 @@ def draft_text(d, lang):
 
 
 def draft_total(d):
+    if d.get("from_text"):                               # вставленный текст — своя цена за страницу
+        tp = H.get("TEXT_PRICES") or {"bw": 8, "color": 13}
+        return tp["color" if d["color"] else "bw"] * max(1, d["pages"] or 1) * max(1, d["copies"] or 1)
     if photo_fmt(d):
         return (H["photo_price"](photo_fmt(d)) or 0) * d["copies"]
     return H["order_total"]("print", "color" if d["color"] else "bw", d["sides"], d["pages"], d["copies"])
@@ -846,6 +865,87 @@ def redraw_cards(ds, lang):
 
 # ─────────────────────── Приём файла ───────────────────────
 
+TEXT_MIN = 40          # короче — это не текст на печать, а просто сообщение («привет», «как оплатить?»)
+TEXT_JOIN_SEC = 120    # сообщения подряд в течение 2 минут склеиваются в один документ (Telegram режет на 4096 символов)
+
+
+def build_text_docx(paragraphs, path):
+    """Оформление по ГОСТу: Times New Roman 14, интервал 1,5, абзацный отступ 1,25 см, поля 30/15/20/20 мм."""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt
+    doc = Document()
+    sec = doc.sections[0]
+    sec.page_width, sec.page_height = Cm(21), Cm(29.7)
+    sec.left_margin, sec.right_margin, sec.top_margin, sec.bottom_margin = Cm(3), Cm(1.5), Cm(2), Cm(2)
+    st = doc.styles["Normal"]
+    st.font.name, st.font.size = "Times New Roman", Pt(14)
+    st.element.rPr.rFonts.set(qn("w:eastAsia"), "Times New Roman")
+    pf = st.paragraph_format
+    pf.line_spacing, pf.first_line_indent = 1.5, Cm(1.25)
+    pf.space_before = pf.space_after = Pt(0)
+    pf.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    for t in paragraphs:
+        if t.strip():
+            doc.add_paragraph(t.strip())
+    doc.save(path)
+
+
+def text_page_count(paragraphs):
+    """Страниц при оформлении выше: ~62 знака в строке, 29 строк на странице."""
+    lines = sum(max(1, -(-len(t.strip()) // 62)) for t in paragraphs if t.strip())
+    return max(1, -(-lines // 29))
+
+
+def on_text(chat_id, text, lang):
+    """Студент вставил текст сообщением — оформляем в Word и кладём в корзину как обычный файл."""
+    with chat_lock(chat_id):
+        last = next((d for d in reversed(open_drafts(chat_id)) if d.get("from_text")), None)
+        if last and last.get("created_at") and H["now"]() <= _plus_sec(last["created_at"], TEXT_JOIN_SEC):
+            paras = (last.get("_paras") or _read_paras(last["file_path"])) + text.split("\n")
+            build_text_docx(paras, last["file_path"])
+            last["pages"] = last["real_pages"] = min(H["MAX_PAGES"], text_page_count(paras))
+            last["created_at"] = H["now"]()
+            save_draft(last)
+            conn = H["db"]()
+            conn.execute("UPDATE tg_drafts SET real_pages=?, created_at=? WHERE id=?",
+                         (last["real_pages"], last["created_at"], last["id"]))
+            conn.commit()
+            conn.close()
+            if last.get("msg_id") and not last.get("widget"):
+                edit(chat_id, last["msg_id"], draft_text(last, lang), draft_kb(last, lang, len(open_drafts(chat_id)) >= 2))
+            refresh_cart(chat_id, lang)
+            return send(chat_id, T("text_added", lang, n=last["pages"]))
+        paras = text.split("\n")
+        path = os.path.join(H["FILES_DIR"], f"{uuid.uuid4().hex}.docx")
+        try:
+            build_text_docx(paras, path)
+        except Exception as e:
+            log.error("text docx: %s", e)
+            return send(chat_id, T("broken", lang))
+        words = " ".join(text.split()[:4])[:40]
+        pages = min(H["MAX_PAGES"], text_page_count(paras))
+        _add_draft(chat_id, path, f"Текст — {words}.docx", pages, 0, None, lang, from_text=True)
+
+
+def _read_paras(path):
+    from docx import Document
+    try:
+        return [p.text for p in Document(path).paragraphs]
+    except Exception:
+        return []
+
+
+def _plus_sec(ts, sec):
+    from datetime import datetime, timedelta
+    fmt = "%Y-%m-%d %H:%M:%S"
+    try:
+        return (datetime.strptime(ts, fmt) + timedelta(seconds=sec)).strftime(fmt)
+    except ValueError:
+        return ts
+
+
 def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
     ext = os.path.splitext(file_name)[1].lower()
     if ext == ".doc":
@@ -901,13 +1001,14 @@ def on_file(chat_id, file_id, file_name, size, is_photo=False, lang="ru"):
         _add_draft(chat_id, path, file_name, pages, color, wait, lang)
 
 
-def _add_draft(chat_id, path, file_name, pages, color, wait, lang):
+def _add_draft(chat_id, path, file_name, pages, color, wait, lang, from_text=False):
     before = open_drafts(chat_id)
     conn = H["db"]()
     cur = conn.execute(
         "INSERT INTO tg_drafts (chat_id, file_path, file_name, pages, copies, color, sides, terminal, created_at, "
-        "real_pages) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (str(chat_id), path, file_name[:120], pages, 1, color, "single", H["DEFAULT_TERMINAL"], H["now"](), pages))
+        "real_pages, from_text) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (str(chat_id), path, file_name[:120], pages, 1, color, "single", H["DEFAULT_TERMINAL"], H["now"](), pages,
+         1 if from_text else None))
     conn.commit()
     d = dict(conn.execute("SELECT * FROM tg_drafts WHERE id=?", (cur.lastrowid,)).fetchone())
     conn.close()
@@ -1453,6 +1554,8 @@ def on_update(u):
                              f"Последняя ошибка Telegram: <code>{esc(LAST_ERROR['text'] or '—')}</code>")
     if text.startswith("/start"):
         return send_hello(chat_id, lang)
+    if not text.startswith("/") and not act and len(text) >= TEXT_MIN:
+        return on_text(chat_id, text, lang)
     send_reply_kb(chat_id, T("hint", lang), lang)
 
 
@@ -1540,7 +1643,7 @@ def register(app, helpers):
     conn.execute("CREATE TABLE IF NOT EXISTS tg_carts (chat_id TEXT PRIMARY KEY, msg_id INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS tg_wait (chat_id TEXT PRIMARY KEY, draft_id INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS tg_owners (chat_id TEXT PRIMARY KEY)")
-    for col in ("page_range TEXT", "real_pages INTEGER", "photo TEXT", "widget INTEGER"):
+    for col in ("page_range TEXT", "real_pages INTEGER", "photo TEXT", "widget INTEGER", "from_text INTEGER"):
         try:
             conn.execute(f"ALTER TABLE tg_drafts ADD COLUMN {col}")
         except Exception:
