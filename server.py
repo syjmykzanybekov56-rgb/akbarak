@@ -861,6 +861,8 @@ def admin_promo_off(code):
 ONSITE_MIN = 10          # сколько минут QR с экрана считается «я у терминала»
 _KT_KEY = (os.getenv("KIOSK_QR_SECRET") or os.getenv("WORKER_KEY") or "akbarak-kt").encode()
 _CODE_TRIES = {}         # терминал → [время неверных попыток], защита от подбора кода
+# Код выдачи отключён до 08.12.2026 21:46 по Бишкеку (15:46 UTC), потом включается сам
+HOLD_OFF_UNTIL = 1796745960
 
 
 def _kt_sig(terminal, ts):
@@ -882,6 +884,10 @@ def kiosk_token_ok(kt, terminal):
 def set_hold(conn, order_ids, terminal):
     """Заказы «издалека»: ставим на удержание и выдаём один код на всю оплату."""
     ids = [i for i in order_ids if i]
+    # Временно: код выдачи отключён на сутки, удалённые заказы печатаются сразу.
+    # После HOLD_OFF_UNTIL (UTC) код снова включается сам.
+    if time.time() < HOLD_OFF_UNTIL:
+        return None
     if not ids:
         return None
     busy = {r["pickup_code"] for r in conn.execute(
