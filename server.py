@@ -72,7 +72,7 @@ TG_CHAT_ID = os.getenv("TG_CHAT_ID", "")
 CASH_ENABLED = os.getenv("CASH_ENABLED", "0") == "1"
 COLOR_ENABLED = os.getenv("COLOR_ENABLED", "1") == "1"
 NO_COLOR_MSG = "Цветная печать и фото пока недоступны — сейчас только ч/б"
-DUPLEX_ENABLED = os.getenv("DUPLEX_ENABLED", "0") == "1"
+DUPLEX_ENABLED = os.getenv("DUPLEX_ENABLED", "1") == "1"   # Canon G5080 печатает с двух сторон сам
 NO_DUPLEX_MSG = "Двусторонняя печать и брошюры пока недоступны — сейчас только односторонняя"
 FILE_TTL_HOURS = int(os.getenv("FILE_TTL_HOURS", "24"))
 DEFAULT_TERMINAL = os.getenv("DEFAULT_TERMINAL", "kgma-1")
