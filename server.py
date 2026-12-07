@@ -862,7 +862,7 @@ ONSITE_MIN = 10          # сколько минут QR с экрана счит
 _KT_KEY = (os.getenv("KIOSK_QR_SECRET") or os.getenv("WORKER_KEY") or "akbarak-kt").encode()
 _CODE_TRIES = {}         # терминал → [время неверных попыток], защита от подбора кода
 # Код выдачи отключён до 08.12.2026 21:46 по Бишкеку (15:46 UTC), потом включается сам
-HOLD_OFF_UNTIL = 1796745960
+HOLD_OFF_UNTIL = 1796744760
 
 
 def _kt_sig(terminal, ts):
