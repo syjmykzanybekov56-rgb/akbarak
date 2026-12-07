@@ -418,6 +418,102 @@ def T(key, lang, **kw):
     return v.format(**kw) if kw else v
 
 
+# ─────────────────────── Меню услуг после /start ───────────────────────
+# Кнопки: Печать · Скан и копия · Шаблоны · Фото → карточка с ценой и что делать дальше.
+
+TX.update({
+    "menu_q": ("👇 <b>Что нужно сделать?</b>", "👇 <b>Эмне кылуу керек?</b>", "👇 <b>What do you need?</b>"),
+    "m_print": ("🖨 Печать", "🖨 Басып чыгаруу", "🖨 Print"),
+    "m_scan": ("🔍 Скан и копия", "🔍 Скан жана көчүрмө", "🔍 Scan & copy"),
+    "m_tpl": ("📝 Шаблоны", "📝 Үлгүлөр", "📝 Templates"),
+    "m_photo": ("📸 Фото", "📸 Сүрөт", "📸 Photo"),
+    "m_back": ("◀ Назад", "◀ Артка", "◀ Back"),
+    "m_tpl_open": ("📝 Открыть шаблоны", "📝 Үлгүлөрдү ачуу", "📝 Open templates"),
+    "m_print_txt": (
+        "🖨 <b>Печать</b>\n\n{lines}\n"
+        "📎 <b>Отправь файл сюда</b> (PDF, Word, PowerPoint, TXT) — дальше выберешь цвет, копии, страницы "
+        "и одно- или двустороннюю печать.",
+        "🖨 <b>Басып чыгаруу</b>\n\n{lines}\n"
+        "📎 <b>Файлды бул жерге жибер</b> (PDF, Word, PowerPoint, TXT) — андан кийин түсүн, нускасын, "
+        "барактарын жана бир же эки тараптуу басууну тандайсың.",
+        "🖨 <b>Print</b>\n\n{lines}\n"
+        "📎 <b>Send your file here</b> (PDF, Word, PowerPoint, TXT) — then choose colour, copies, pages "
+        "and single- or double-sided."),
+    "m_scan_txt": (
+        "🔍 <b>Скан и копия</b>\n\n{lines}\n"
+        "Делается прямо у терминала:\n1️⃣ Положи лист в сканер\n2️⃣ На экране выбери <b>Копия</b> или <b>Скан</b>\n"
+        "3️⃣ Оплати по QR — копия выйдет из принтера, скан придёт в телефон.",
+        "🔍 <b>Скан жана көчүрмө</b>\n\n{lines}\n"
+        "Терминалдын жанында жасалат:\n1️⃣ Баракты сканерге кой\n2️⃣ Экрандан <b>Көчүрмө</b> же <b>Скан</b> танда\n"
+        "3️⃣ QR менен төлө — көчүрмө принтерден чыгат, скан телефонго келет.",
+        "🔍 <b>Scan & copy</b>\n\n{lines}\n"
+        "Done right at the terminal:\n1️⃣ Put the sheet in the scanner\n2️⃣ Choose <b>Copy</b> or <b>Scan</b> on the screen\n"
+        "3️⃣ Pay by QR — the copy comes out of the printer, the scan goes to your phone."),
+    "m_tpl_txt": (
+        "📝 <b>Шаблоны документов</b>\n\nЗаявления, объяснительные, титульные листы и другое.\n"
+        "💰 <b>{p} сом</b> за лист\n\nОткрой шаблон, заполни поля с телефона и отправь на печать.",
+        "📝 <b>Документ үлгүлөрү</b>\n\nАрыздар, түшүндүрмө каттар, титулдук барактар жана башкалар.\n"
+        "💰 Бир барак — <b>{p} сом</b>\n\nҮлгүнү ач, талааларды телефондон толтуруп, басууга жибер.",
+        "📝 <b>Document templates</b>\n\nApplications, explanatory notes, title pages and more.\n"
+        "💰 <b>{p} som</b> per sheet\n\nOpen a template, fill it in on your phone and send it to print."),
+    "m_photo_txt": (
+        "📸 <b>Фото</b>\n\n🪪 На документы (3×4, 3.5×4.5 и др.) — <b>50 сом</b>\n🖼 10×15 — <b>15 сом</b>\n"
+        "🖼 15×21 — <b>25 сом</b>\n\n📎 <b>Отправь фото сюда</b> — лучше «как файл», так качество выше. "
+        "Дальше выберешь формат.",
+        "📸 <b>Сүрөт</b>\n\n🪪 Документке (3×4, 3.5×4.5 ж.б.) — <b>50 сом</b>\n🖼 10×15 — <b>15 сом</b>\n"
+        "🖼 15×21 — <b>25 сом</b>\n\n📎 <b>Сүрөттү бул жерге жибер</b> — «файл катары» жиберсең сапаты жакшы. "
+        "Андан кийин форматты тандайсың.",
+        "📸 <b>Photo</b>\n\n🪪 ID photos (3×4, 3.5×4.5 etc.) — <b>50 som</b>\n🖼 10×15 — <b>15 som</b>\n"
+        "🖼 15×21 — <b>25 som</b>\n\n📎 <b>Send the photo here</b> — better «as file» for quality. "
+        "Then choose the format."),
+    "l_bw": ("⚫ Ч/б — <b>{v} сом</b>/стр", "⚫ Ак-кара — <b>{v} сом</b>/бет", "⚫ B/W — <b>{v} som</b>/page"),
+    "l_color": ("🎨 Цвет — <b>{v} сом</b>/стр", "🎨 Түстүү — <b>{v} сом</b>/бет", "🎨 Colour — <b>{v} som</b>/page"),
+    "l_duplex": ("📄 Двусторонняя — <b>{b} сом</b> за лист (цвет {c})",
+                 "📄 Эки тараптуу — бир барак <b>{b} сом</b> (түстүү {c})",
+                 "📄 Double-sided — <b>{b} som</b> per sheet (colour {c})"),
+    "l_booklet": ("📖 Брошюра — <b>{b} сом</b> за лист (цвет {c})",
+                  "📖 Брошюра — бир барак <b>{b} сом</b> (түстүү {c})",
+                  "📖 Booklet — <b>{b} som</b> per sheet (colour {c})"),
+    "l_copy": ("📑 Копия ч/б — <b>{v} сом</b>/стр", "📑 Көчүрмө ак-кара — <b>{v} сом</b>/бет", "📑 Copy B/W — <b>{v} som</b>/page"),
+    "l_copy_c": ("📑 Копия цвет — <b>{v} сом</b>/стр", "📑 Көчүрмө түстүү — <b>{v} сом</b>/бет", "📑 Copy colour — <b>{v} som</b>/page"),
+    "l_scan": ("🔍 Скан — <b>{v} сом</b>/стр", "🔍 Скан — <b>{v} сом</b>/бет", "🔍 Scan — <b>{v} som</b>/page"),
+})
+
+
+def menu_kb(lang):
+    return [[btn(T("m_print", lang), "m:0:print"), btn(T("m_scan", lang), "m:0:scan")],
+            [btn(T("m_tpl", lang), "m:0:tpl"), btn(T("m_photo", lang), "m:0:photo")]]
+
+
+def menu_card(action, lang):
+    """Текст и кнопки карточки услуги."""
+    P, color = H["PRICES"], H["color_ok"](H["DEFAULT_TERMINAL"])
+    back = [btn(T("m_back", lang), "m:0:home")]
+    if action == "print":
+        lines = [T("l_bw", lang, v=P["print_bw"])]
+        if color:
+            lines.append(T("l_color", lang, v=P["print_color"]))
+        if H.get("DUPLEX_ENABLED", True):
+            sp, bp = H.get("SHEET_PRICES") or {}, H.get("BOOKLET_PRICES") or {}
+            if sp:
+                lines.append(T("l_duplex", lang, b=sp["bw"], c=sp["color"]))
+            if bp:
+                lines.append(T("l_booklet", lang, b=bp["bw"], c=bp["color"]))
+        return T("m_print_txt", lang, lines="\n".join(lines) + "\n"), [back]
+    if action == "scan":
+        lines = [T("l_copy", lang, v=P["copy_bw"])]
+        if color:
+            lines.append(T("l_copy_c", lang, v=P["copy_color"]))
+        lines.append(T("l_scan", lang, v=P["scan_bw"]))
+        return T("m_scan_txt", lang, lines="\n".join(lines) + "\n"), [back]
+    if action == "tpl":
+        return (T("m_tpl_txt", lang, p=P["print_bw"]),
+                [[btn(T("m_tpl_open", lang), url=f"{H['SITE_URL']}/templates.html")], back])
+    if action == "photo":
+        return T("m_photo_txt", lang), [back]
+    return T("menu_q", lang), menu_kb(lang)
+
+
 def status_name(st, lang):
     return STATUS_TX.get(st, (st, st, st))[LANGS.index(lang) if lang in LANGS else 0]
 
@@ -479,6 +575,7 @@ def send_hello(chat_id, lang):
            reply_markup=main_kb(lang))
     if not r:   # картинка не загрузилась — шлём текстом
         send_reply_kb(chat_id, hello(lang), lang)
+    send(chat_id, T("menu_q", lang), menu_kb(lang))      # меню услуг
 
 
 def price_list(lang):
@@ -876,6 +973,11 @@ def on_callback(cq):
         edit(chat_id, msg_id, T("lang_set", action))
         tg("answerCallbackQuery", callback_query_id=cq["id"])
         return send_hello(chat_id, action)
+
+    if kind == "m":                                    # меню услуг
+        text, kb = menu_card(action, lang)
+        edit(chat_id, msg_id, text, kb)
+        return tg("answerCallbackQuery", callback_query_id=cq["id"])
 
     if kind == "o":                                    # проверка оплаты
         if H.get("sync_payment"):
