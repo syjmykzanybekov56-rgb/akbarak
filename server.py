@@ -10,6 +10,7 @@
                        при каждом обновлении кода.
     TG_BOT_TOKEN       токен Telegram-бота для уведомлений (необязательно)
     TG_CHAT_ID         ваш chat_id в Telegram (необязательно)
+    TG_ALERT_CHAT_IDS  chat_id помощников через запятую — им тоже приходят уведомления о терминалах
     COLOR_ENABLED      "1" — разрешить цветную печать и фото (по умолчанию выключено:
                        Pantum M6500W печатает только ч/б)
     DUPLEX_ENABLED     "1" — разрешить двустороннюю печать и брошюры (включайте, когда
@@ -281,8 +282,11 @@ def notify(text: str):
 
     def _send():
         try:
-            requests.post(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
-                          json={"chat_id": TG_CHAT_ID, "text": text}, timeout=10)
+            # владелец + помощники из TG_ALERT_CHAT_IDS (через запятую; печатать бесплатно они не могут)
+            ids = [TG_CHAT_ID] + [c.strip() for c in os.getenv("TG_ALERT_CHAT_IDS", "").split(",") if c.strip()]
+            for cid in dict.fromkeys(ids):
+                requests.post(f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
+                              json={"chat_id": cid, "text": text}, timeout=10)
         except Exception as e:
             log.error("Telegram: %s", e)
 
