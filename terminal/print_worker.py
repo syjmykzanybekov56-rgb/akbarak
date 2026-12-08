@@ -79,7 +79,7 @@ SUMATRA = _find_sumatra()
 TERMINAL_ID = os.getenv("AKBARAK_TERMINAL", "kgma-1")
 CHECK_INTERVAL = 5          # секунд между проверками очереди
 HEARTBEAT_INTERVAL = 30     # секунд между отчётами о состоянии принтера
-VERSION = "2026-12-07 v44 картинки на A4 печатаются через PDF (не пустой лист)"   # видно в окне при запуске — так проверяете, что стоит новая версия
+VERSION = "2026-12-09 v45 файл готовится заранее, пока студент платит"   # видно в окне при запуске — так проверяете, что стоит новая версия
 SCAN_DPI = 200          # 200 dpi: текст чёткий, а сканирует почти вдвое быстрее, чем 300
 SCAN_WAIT_MIN = 5            # сколько ждать, пока студент положит следующий лист
 
@@ -841,8 +841,21 @@ def _convert_with_wps(path, pdf_path):
     return None
 
 
+CONVERT_LOCK = threading.Lock()
+
+
 def to_printable(path):
     """PDF и картинки печатаются как есть; DOC/DOCX/TXT/PPTX переводим в PDF."""
+    with CONVERT_LOCK:
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()      # Word через COM работает и из фонового потока
+        except Exception:
+            pass
+        return _to_printable(path)
+
+
+def _to_printable(path):
     ext = os.path.splitext(path)[1].lower()
     if ext in (".pdf", ".jpg", ".jpeg", ".png"):
         return path
@@ -1600,16 +1613,77 @@ def handle_copy(oid, order):
         _remove(*paths, pdf)
 
 
+# ─────────────── Предподготовка: файл скачан и переведён в PDF, пока студент платит ───────────────
+PREP = {}                         # id заказа → (скачанный файл, файл для печати, когда готов)
+PREP_LOCK = threading.Lock()
+PREP_TTL = 40 * 60                # неоплаченный заказ закрывается через 30 мин — держим чуть дольше
+
+
+def take_prepared(oid):
+    with PREP_LOCK:
+        item = PREP.pop(oid, None)
+    if item and os.path.exists(item[1]):
+        log.info("Заказ #%s: файл был подготовлен заранее — печатаю сразу", oid)
+        return item[0], item[1]
+    if item:
+        _remove(item[0], item[1])
+    return None, None
+
+
+def prefetch_loop():
+    """Смотрит заказы, которые ещё не оплачены (или ждут код выдачи), и готовит их файлы заранее."""
+    time.sleep(10)
+    while True:
+        try:
+            resp = api("GET", "/api/prefetch", params={"terminal": TERMINAL_ID}, timeout=15)
+            items = resp.json().get("orders", []) if resp is not None and resp.status_code == 200 else []
+            for o in items:
+                oid = o.get("id")
+                with PREP_LOCK:
+                    known = oid in PREP or oid in _ACTIVE
+                if known:
+                    continue
+                src = download_file(oid, o.get("file_name"))
+                if not src:
+                    continue
+                try:
+                    printable = to_printable(src)
+                except Exception as e:
+                    log.info("Заранее не подготовил #%s (%s) — подготовлю при печати", oid, e)
+                    _remove(src)
+                    continue
+                if not printable:
+                    _remove(src)
+                    continue
+                with PREP_LOCK:
+                    if oid in _ACTIVE:            # пока готовили, заказ уже взяли в печать обычным путём
+                        _remove(src, printable if printable != src else None)
+                        continue
+                    PREP[oid] = (src, printable, time.time())
+                log.info("Заказ #%s подготовлен заранее (%s)", oid, os.path.basename(printable))
+            now_t = time.time()
+            with PREP_LOCK:
+                old = [k for k, v in PREP.items() if now_t - v[2] > PREP_TTL]
+                for k in old:                     # так и не оплатили — убираем
+                    v = PREP.pop(k)
+                    _remove(v[0], v[1] if v[1] != v[0] else None)
+        except Exception as e:
+            log.warning("Предподготовка: %s", e)
+        time.sleep(3)
+
+
 def handle_print(oid, order):
-    src = download_file(oid, order.get("file_name"))
+    src, printable = take_prepared(oid)
+    if not src:
+        src = download_file(oid, order.get("file_name"))
     if not src:
         return "не удалось скачать файл с сервера"
-    printable = booklet = None
+    booklet = None
     color = order.get("print_type") == "color"
     sides = order.get("sides") or "single"
     copies = int(order.get("copies") or 1)
     try:
-        printable = to_printable(src)
+        printable = printable or to_printable(src)
         if not printable:
             return "не удалось открыть DOC/DOCX: установите Word, WPS Office или LibreOffice"
         if order.get("order_type") == "photo":
@@ -1946,6 +2020,7 @@ def main():
         log.info("Канал оплаты МБанк: выключен (нет worker_key.txt)")
 
     threading.Thread(target=kiosk_guard_loop, daemon=True).start()
+    threading.Thread(target=prefetch_loop, daemon=True).start()     # готовим файлы, пока студент платит
     log.info("Защита экрана: окно терминала держится поверх всех окон")
 
     # Сигнал «я на связи» шлём из отдельного потока. Раньше он шёл из того же цикла, что и печать:

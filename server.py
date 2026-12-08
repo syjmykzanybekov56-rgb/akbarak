@@ -1569,13 +1569,30 @@ def pending():
         time.sleep(0.4)
 
 
+@app.route("/api/prefetch", methods=["GET"])
+@require_worker
+def prefetch():
+    """Заказы, которые скоро пойдут в печать: ещё не оплачены или ждут код выдачи.
+    Терминал заранее скачивает их файлы и переводит Word в PDF, чтобы после оплаты печать шла сразу.
+    Печатает он всё равно только то, что пришло в /pending (оплачено)."""
+    terminal = request.args.get("terminal") or DEFAULT_TERMINAL
+    conn = db()
+    rows = conn.execute(
+        "SELECT id, file_name FROM orders WHERE (status='pending_payment' OR (status='new' AND COALESCE(hold, 0)=1)) "
+        "AND COALESCE(order_type, 'print') IN ('print', 'photo') AND file_path IS NOT NULL AND created_at > ? "
+        "AND (terminal_id=? OR terminal_id IS NULL) ORDER BY id DESC LIMIT 10",
+        (ago(minutes=30), terminal)).fetchall()
+    conn.close()
+    return jsonify({"orders": [dict(r) for r in rows]})
+
+
 @app.route("/file/<int:order_id>", methods=["GET"])
 @require_worker
 def get_file(order_id):
     conn = db()
     row = conn.execute("SELECT file_path, file_name, status FROM orders WHERE id=?", (order_id,)).fetchone()
     conn.close()
-    if row and row["status"] in ("new", "printing") and row["file_path"] and os.path.exists(row["file_path"]):
+    if row and row["status"] in ("new", "printing", "pending_payment") and row["file_path"] and os.path.exists(row["file_path"]):
         return send_file(row["file_path"], as_attachment=True, download_name=row["file_name"])
     return jsonify({"error": "Файл не найден"}), 404
 
