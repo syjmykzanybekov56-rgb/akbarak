@@ -353,6 +353,17 @@ TX = {
                   "Түсүн жана нускасын жогорудагы ар бир файлдын карточкасынан тандаса болот.",
                   "Set colour and copies on each file's card above."),
     "pay_all": ("Оплатить всё", "Баарын төлөө", "Pay for all"),
+    "promo_btn": ("🎟 Ввести промокод", "🎟 Промокод киргизүү", "🎟 Enter promo code"),
+    "promo_on_btn": ("🎟 Промокод {code} — убрать", "🎟 Промокод {code} — алып салуу", "🎟 Promo {code} — remove"),
+    "promo_ask": ("🎟 Напиши промокод одним сообщением.", "🎟 Промокодду бир билдирүү менен жаз.", "🎟 Send the promo code as one message."),
+    "promo_bad": ("❌ Промокод не действует: его уже использовали, он закончился или введён с ошибкой.",
+                  "❌ Промокод иштебейт: колдонулган, мөөнөтү бүткөн же ката жазылган.",
+                  "❌ This promo code is not valid: already used, expired or mistyped."),
+    "promo_ok": ("✅ Промокод {code} применён: {label}.", "✅ {code} промокоду колдонулду: {label}.", "✅ Promo {code} applied: {label}."),
+    "promo_line": ("🎟 Промокод {code}: <b>−{off} сом</b>", "🎟 {code} промокоду: <b>−{off} сом</b>", "🎟 Promo {code}: <b>−{off} som</b>"),
+    "promo_free": ("✅ Заказ #{id} оплачен промокодом. Он уже в очереди на терминале {term}.",
+                   "✅ #{id} заказы промокод менен төлөндү. Ал {term} терминалында кезекте.",
+                   "✅ Order #{id} is covered by the promo code and queued at terminal {term}."),
     "free_btn": ("🆓 Печать бесплатно (владелец)", "🆓 Акысыз басып чыгаруу (ээси)", "🆓 Print free (owner)"),
     "free_ok": ("✅ Отправлено в печать бесплатно. Заказ #{id}, терминал {term}.",
                 "✅ Акысыз басып чыгарууга жөнөтүлдү. Заказ #{id}, терминал {term}.",
@@ -766,6 +777,66 @@ def set_wait(chat_id, draft_id):
     conn.close()
 
 
+PROMO_WAIT = -1     # tg_wait.draft_id = -1 — бот ждёт промокод
+
+
+def get_promo(chat_id):
+    conn = H["db"]()
+    row = conn.execute("SELECT code FROM tg_promo WHERE chat_id=?", (str(chat_id),)).fetchone()
+    conn.close()
+    return row["code"] if row else None
+
+
+def set_promo(chat_id, code):
+    conn = H["db"]()
+    if code:
+        conn.execute("INSERT INTO tg_promo (chat_id, code) VALUES (?,?) ON CONFLICT(chat_id) DO UPDATE SET code=excluded.code",
+                     (str(chat_id), code))
+    else:
+        conn.execute("DELETE FROM tg_promo WHERE chat_id=?", (str(chat_id),))
+    conn.commit()
+    conn.close()
+
+
+def promo_preview(chat_id, total):
+    """(code, скидка) для корзины, если промокод ещё действует; иначе (None, 0)."""
+    code = get_promo(chat_id)
+    if not code or not total:
+        return None, 0
+    conn = H["db"]()
+    row = H["promo_row"](conn, code)
+    conn.close()
+    if not row:
+        set_promo(chat_id, None)
+        return None, 0
+    return code, H["promo_discount"](row, total)
+
+
+def promo_apply(conn, chat_id, ids, total):
+    """Списывает промокод на созданные заказы до оплаты. (новая сумма, ошибка или None)."""
+    code = get_promo(chat_id)
+    if not code:
+        return total, None
+    try:
+        new_total = H["apply_promo"](conn, code, ids, total)
+    except ValueError as e:
+        return total, str(e)
+    set_promo(chat_id, None)            # одноразовый — к следующей корзине не прилипает
+    return new_total, None
+
+
+def apply_promo_text(chat_id, text, lang):
+    code = H["promo_norm"](text)
+    conn = H["db"]()
+    row = H["promo_row"](conn, code) if code else None
+    conn.close()
+    if not row:
+        return send(chat_id, T("promo_bad", lang))
+    set_promo(chat_id, code)
+    send(chat_id, T("promo_ok", lang, code=esc(code), label=esc(H["promo_label"](row))))
+    refresh_cart(chat_id, lang, to_bottom=True)
+
+
 def get_wait(chat_id):
     conn = H["db"]()
     row = conn.execute("SELECT draft_id FROM tg_wait WHERE chat_id=?", (str(chat_id),)).fetchone()
@@ -821,14 +892,18 @@ def cart_text(ds, lang):
         rows.append(f"{n}. 📄 <b>{esc(d['file_name'])}</b>\n"
                     f"     {d['pages']} × {d['copies']} · {mode} — <b>{draft_total(d)} {T('som', lang)}</b>")
     total = sum(draft_total(d) for d in ds)
+    code, off = promo_preview(ds[0]["chat_id"], total) if ds else (None, 0)
+    promo = (T("promo_line", lang, code=esc(code), off=off) + "\n") if code else ""
     return (f"{T('cart', lang)}\n{line}\n" + "\n".join(rows) + f"\n{line}\n"
-            f"{T('files_n', lang)}: <b>{len(ds)}</b>\n"
-            f"💰 {T('total', lang)}: <b>{total} {T('som', lang)}</b>\n\n<i>{T('cart_hint', lang)}</i>")
+            f"{T('files_n', lang)}: <b>{len(ds)}</b>\n" + promo +
+            f"💰 {T('total', lang)}: <b>{total - off} {T('som', lang)}</b>\n\n<i>{T('cart_hint', lang)}</i>")
 
 
 def cart_kb(ds, lang):
     total = sum(draft_total(d) for d in ds)
-    kb = [[btn(f"💳 {T('pay_all', lang)} — {total} {T('som', lang)}", "c:0:pay", style="success")]]
+    code, off = promo_preview(ds[0]["chat_id"], total) if ds else (None, 0)
+    kb = [[btn(f"💳 {T('pay_all', lang)} — {total - off} {T('som', lang)}", "c:0:pay", style="success")],
+          [btn(T("promo_on_btn", lang, code=code) if code else T("promo_btn", lang), "c:0:promo")]]
     if ds and is_owner(ds[0].get("chat_id")):
         kb.append([btn(T("free_btn", lang), "c:0:free", style="primary")])
     kb.append([btn(T("clear", lang), "c:0:clear", style="danger")])
@@ -1104,6 +1179,14 @@ def on_callback(cq):
         with chat_lock(chat_id):
             if action == "pay":
                 return pay_all(cq, chat_id, msg_id, lang)
+            if action == "promo":
+                if get_promo(chat_id):                 # промокод уже стоит — убираем
+                    set_promo(chat_id, None)
+                    refresh_cart(chat_id, lang)
+                else:
+                    set_wait(chat_id, PROMO_WAIT)
+                    send(chat_id, T("promo_ask", lang))
+                return tg("answerCallbackQuery", callback_query_id=cq["id"])
             if action == "free" and is_owner(chat_id):
                 ds = open_drafts(chat_id)
                 if not ds:
@@ -1240,8 +1323,16 @@ def make_payment(d, chat_id):
     order_id = cur.lastrowid
     conn.execute("UPDATE tg_drafts SET order_id=? WHERE id=?", (order_id, d["id"]))
     H["set_hold"](conn, [order_id], d["terminal"])     # из бота — печать по коду на экране терминала
+    total, err = promo_apply(conn, chat_id, [order_id], total)
+    if err:
+        conn.rollback()
+        conn.close()
+        set_promo(chat_id, None)
+        return None
     conn.commit()
     conn.close()
+    if total == 0:
+        return order_id, 0, {"free": True}
 
     return_url = f"{H['SITE_URL']}/app.html?order={order_id}&token={token}"
     payment = None
@@ -1276,6 +1367,11 @@ def pay(cq, d, chat_id, msg_id, lang="ru"):
         return tg("answerCallbackQuery", callback_query_id=cq["id"],
                   text=T("pay_fail", lang), show_alert=True)
     order_id, total, payment = made
+    if payment.get("free"):
+        edit(chat_id, msg_id, draft_text(d, lang) + "\n\n" + T("promo_free", lang, id=order_id, term=esc(d["terminal"])))
+        order_event([order_id], "paid")
+        refresh_cart(chat_id, lang)
+        return tg("answerCallbackQuery", callback_query_id=cq["id"])
     edit(chat_id, msg_id,
          draft_text(d, lang) + "\n\n" + T("pay_go", lang, id=order_id),
          [[btn(f"💳 {T('pay', lang)} {total} {T('som', lang)}", url=payment["checkout_url"], style="success")],
@@ -1314,9 +1410,25 @@ def pay_all(cq, chat_id, msg_id, lang="ru"):
         ids.append(cur.lastrowid)
         conn.execute("UPDATE tg_drafts SET order_id=? WHERE id=?", (cur.lastrowid, d["id"]))
     H["set_hold"](conn, ids, ds[0]["terminal"])
+    total, err = promo_apply(conn, chat_id, ids, total)
+    if err:
+        conn.rollback()
+        conn.close()
+        set_promo(chat_id, None)
+        refresh_cart(chat_id, lang)
+        return tg("answerCallbackQuery", callback_query_id=cq["id"], show_alert=True, text=err)
     conn.commit()
     conn.close()
     first = ids[0]
+    if total == 0:                                   # всё покрыл промокод — платить нечего
+        for d in ds:
+            if d.get("msg_id"):
+                edit(chat_id, d["msg_id"], draft_text(d, lang))
+        cart_msg(chat_id, None, clear=True)
+        edit(chat_id, msg_id, cart_text(ds, lang) + "\n\n" +
+             T("promo_free", lang, id=", #".join(str(i) for i in ids), term=esc(ds[0]["terminal"])))
+        order_event(ids, "paid")
+        return tg("answerCallbackQuery", callback_query_id=cq["id"])
     title = f"АкБарак заказ #{first}" + (f"–#{ids[-1]}" if len(ids) > 1 else "")
     return_url = f"{H['SITE_URL']}/app.html?order={first}&token={token}"
     payment = None
@@ -1465,6 +1577,9 @@ def on_widget_query(q):
         if not made:
             return send(chat_id, T("pay_fail", lang))
         oid, total, payment = made
+        if payment.get("free"):
+            order_event([oid], "paid")
+            return send(chat_id, T("promo_free", lang, id=oid, term=esc(d["terminal"])))
         widget_push(chat_id, msg_id, widget_state(d, lang, z="w", order_id=oid))
         return send(chat_id, T("pay_go", lang, id=oid),
                     [[btn(f"💳 {T('pay', lang)} {total} {T('som', lang)}", url=payment["checkout_url"], style="success")],
@@ -1536,6 +1651,8 @@ def on_update(u):
     if wait_id:
         set_wait(chat_id, None)
         if text and not text.startswith("/") and not act:
+            if wait_id == PROMO_WAIT:
+                return apply_promo_text(chat_id, text, lang)
             return apply_range(chat_id, wait_id, text, lang)
     if text.startswith("/orders") or act == "kb_orders":
         return my_orders(chat_id, lang)
@@ -1643,6 +1760,7 @@ def register(app, helpers):
     conn.execute("CREATE TABLE IF NOT EXISTS tg_carts (chat_id TEXT PRIMARY KEY, msg_id INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS tg_wait (chat_id TEXT PRIMARY KEY, draft_id INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS tg_owners (chat_id TEXT PRIMARY KEY)")
+    conn.execute("CREATE TABLE IF NOT EXISTS tg_promo (chat_id TEXT PRIMARY KEY, code TEXT)")
     for col in ("page_range TEXT", "real_pages INTEGER", "photo TEXT", "widget INTEGER", "from_text INTEGER"):
         try:
             conn.execute(f"ALTER TABLE tg_drafts ADD COLUMN {col}")
