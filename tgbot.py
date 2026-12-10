@@ -665,6 +665,21 @@ def ph_line(d, lang):
     return T("ph_line_doc", lang, s=size, n=n)
 
 
+def single_promo(d):
+    """Один файл (без корзины): (код, скидка) промокода студента, иначе (None, 0)."""
+    if len(open_drafts(d["chat_id"])) >= 2:
+        return None, 0
+    return promo_preview(d["chat_id"], draft_total(d))
+
+
+def promo_tail(d, lang):
+    code, off = single_promo(d)
+    if not code:
+        return f"💰 <b>{T('total', lang)}: {draft_total(d)} {T('som', lang)}</b>"
+    return (T("promo_line", lang, code=esc(code), off=off) + "\n"
+            f"💰 <b>{T('total', lang)}: {draft_total(d) - off} {T('som', lang)}</b>")
+
+
 def draft_text(d, lang):
     """Короткий чек: что, как, где и сколько. Всё остальное — кнопками."""
     som = T("som", lang)
@@ -672,7 +687,7 @@ def draft_text(d, lang):
         return (f"🖼 <b>{esc(d['file_name'])}</b>\n"
                 f"{ph_line(d, lang)} · × {d['copies']}\n"
                 f"📍 {esc(d['terminal'])}\n\n"
-                f"💰 <b>{T('total', lang)}: {draft_total(d)} {som}</b>"
+                + promo_tail(d, lang)
                 + (f"\n{T('ph_hint', lang)}" if d['photo'] in DOC_KEYS else ""))
     parts = [f"{d['pages']} {T('pg', lang)}" if not d.get("page_range")
              else f"{T('pg', lang)} {esc(d['page_range'])} ({d['pages']})",
@@ -683,7 +698,7 @@ def draft_text(d, lang):
     return (f"📄 <b>{esc(d['file_name'])}</b>\n"
             f"{' · '.join(parts)}\n"
             f"📍 {esc(d['terminal'])}\n\n"
-            f"💰 <b>{T('total', lang)}: {draft_total(d)} {som}</b>")
+            + promo_tail(d, lang))
 
 
 def draft_total(d):
@@ -732,7 +747,9 @@ def draft_kb(d, lang, multi=False):
     if multi:
         kb.append([btn(T("in_cart", lang), off=True), btn("✖", f"d:{i}:cancel", style="danger")])
         return kb
-    kb.append([btn(f"💳 {T('pay', lang)} · {draft_total(d)} {som}", f"d:{i}:pay", style="success")])
+    code, off = single_promo(d)
+    kb.append([btn(f"💳 {T('pay', lang)} · {draft_total(d) - off} {som}", f"d:{i}:pay", style="success")])
+    kb.append([btn(T("promo_on_btn", lang, code=code) if code else T("promo_btn", lang), f"d:{i}:promo")])
     if is_owner(d.get("chat_id")):
         kb.append([btn(T("free_short", lang), f"d:{i}:free", style="primary"),
                    btn(T("cancel_short", lang), f"d:{i}:cancel", style="danger")])
@@ -834,7 +851,9 @@ def apply_promo_text(chat_id, text, lang):
         return send(chat_id, T("promo_bad", lang))
     set_promo(chat_id, code)
     send(chat_id, T("promo_ok", lang, code=esc(code), label=esc(H["promo_label"](row))))
-    refresh_cart(chat_id, lang, to_bottom=True)
+    ds = refresh_cart(chat_id, lang, to_bottom=True)
+    if ds and len(ds) == 1:                            # один файл — обновить его карточку со скидкой
+        redraw_cards(ds, lang)
 
 
 def get_wait(chat_id):
@@ -1242,6 +1261,13 @@ def on_callback(cq):
                 redraw_cards(left, lang)
             refresh_cart(chat_id, lang)
         return tg("answerCallbackQuery", callback_query_id=cq["id"])
+    elif action == "promo":
+        if get_promo(chat_id):                         # промокод уже стоит — убираем
+            set_promo(chat_id, None)
+        else:
+            set_wait(chat_id, PROMO_WAIT)
+            send(chat_id, T("promo_ask", lang))
+            return tg("answerCallbackQuery", callback_query_id=cq["id"])
     elif action == "pay":
         return pay(cq, d, chat_id, msg_id, lang)
     elif action == "free" and is_owner(chat_id):
@@ -1654,6 +1680,12 @@ def on_update(u):
             if wait_id == PROMO_WAIT:
                 return apply_promo_text(chat_id, text, lang)
             return apply_range(chat_id, wait_id, text, lang)
+    if text.startswith("/promo"):                      # промокод в любой момент
+        arg = text[6:].strip()
+        if arg:
+            return apply_promo_text(chat_id, arg, lang)
+        set_wait(chat_id, PROMO_WAIT)
+        return send(chat_id, T("promo_ask", lang))
     if text.startswith("/orders") or act == "kb_orders":
         return my_orders(chat_id, lang)
     if text.startswith("/help") or act == "kb_send":
@@ -1815,10 +1847,12 @@ def register(app, helpers):
                        "Телефондон басып чыгаруу 24/7 · АкБарак"),
                 "en": ("Print from your phone at AkBarak terminals. Send a file — I'll count the price, you pay, and the sheet comes out.",
                        "Print from your phone 24/7 · AkBarak terminals")}
+        PROMO_CMD = {"ru": "Ввести промокод", "ky": "Промокод киргизүү", "en": "Enter promo code"}
         for lc, (c1, c2, c3, c4) in CMDS.items():
             extra = {} if lc == "ru" else {"language_code": lc}
             tg("setMyCommands", commands=[{"command": "start", "description": c1}, {"command": "orders", "description": c2},
-                                          {"command": "help", "description": c3}, {"command": "lang", "description": c4}], **extra)
+                                          {"command": "help", "description": c3}, {"command": "lang", "description": c4},
+                                          {"command": "promo", "description": PROMO_CMD[lc]}], **extra)
             tg("setMyDescription", description=DESC[lc][0], **extra)
             tg("setMyShortDescription", short_description=DESC[lc][1], **extra)
         set_menu_button()
