@@ -250,6 +250,12 @@ TX = {
     "kb_prices": ("💰 Цены", "💰 Баалар", "💰 Prices"),
     "kb_lang": ("🌐 Язык", "🌐 Тил", "🌐 Language"),
     "kb_promo": ("🎟 Промокод", "🎟 Промокод", "🎟 Promo code"),
+    "promo_q": ("🎟 <b>Есть промокод?</b> Введи его сейчас — скидка сразу учтётся в сумме.",
+                "🎟 <b>Промокод барбы?</b> Азыр жаз — арзандатуу дароо эсептелет.",
+                "🎟 <b>Have a promo code?</b> Enter it now — the discount applies right away."),
+    "promo_yes": ("🎟 Да, ввести промокод", "🎟 Ооба, промокод жазам", "🎟 Yes, enter promo code"),
+    "promo_no": ("💳 Нет, оплатить · {sum} сом", "💳 Жок, төлөө · {sum} сом", "💳 No, pay · {sum} som"),
+    "back": ("← Назад", "← Артка", "← Back"),
     "kb_placeholder": ("Отправь файл через 📎", "📎 аркылуу файл жибер", "Send a file with 📎"),
     "price_list": ("💰 <b>Цены</b>\n\n"
                    "🖨 Печать ч/б — <b>{pbw} сом</b>/стр\n{pcolor}"
@@ -1197,8 +1203,19 @@ def on_callback(cq):
 
     if kind == "c":                                    # корзина: оплатить всё / очистить
         with chat_lock(chat_id):
-            if action == "pay":
+            if action == "pay" and not get_promo(chat_id):
+                ds = open_drafts(chat_id)
+                if ds:
+                    tg("answerCallbackQuery", callback_query_id=cq["id"])
+                    return edit(chat_id, msg_id, cart_text(ds, lang) + "\n\n" + T("promo_q", lang),
+                                [[btn(T("promo_yes", lang), "c:0:promo", style="primary")],
+                                 [btn(T("promo_no", lang, sum=sum(draft_total(x) for x in ds)), "c:0:pay2", style="success")],
+                                 [btn(T("back", lang), "c:0:back")]])
+            if action in ("pay", "pay2"):
                 return pay_all(cq, chat_id, msg_id, lang)
+            if action == "back":
+                refresh_cart(chat_id, lang)
+                return tg("answerCallbackQuery", callback_query_id=cq["id"])
             if action == "promo":
                 if get_promo(chat_id):                 # промокод уже стоит — убираем
                     set_promo(chat_id, None)
@@ -1269,8 +1286,16 @@ def on_callback(cq):
             set_wait(chat_id, PROMO_WAIT)
             send(chat_id, T("promo_ask", lang))
             return tg("answerCallbackQuery", callback_query_id=cq["id"])
-    elif action == "pay":
+    elif action == "pay" and not get_promo(chat_id):   # перед оплатой — предложить промокод
+        tg("answerCallbackQuery", callback_query_id=cq["id"])
+        return edit(chat_id, msg_id, draft_text(d, lang) + "\n\n" + T("promo_q", lang),
+                    [[btn(T("promo_yes", lang), f"d:{d['id']}:promo", style="primary")],
+                     [btn(T("promo_no", lang, sum=draft_total(d)), f"d:{d['id']}:pay2", style="success")],
+                     [btn(T("back", lang), f"d:{d['id']}:back")]])
+    elif action in ("pay", "pay2"):
         return pay(cq, d, chat_id, msg_id, lang)
+    elif action == "back":
+        pass
     elif action == "free" and is_owner(chat_id):
         print_free(chat_id, [d], lang)
         with chat_lock(chat_id):
