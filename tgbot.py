@@ -249,6 +249,7 @@ TX = {
     "kb_orders": ("🧾 Мои заказы", "🧾 Буйрутмаларым", "🧾 My orders"),
     "kb_prices": ("💰 Цены", "💰 Баалар", "💰 Prices"),
     "kb_lang": ("🌐 Язык", "🌐 Тил", "🌐 Language"),
+    "kb_promo": ("🎟 Промокод", "🎟 Промокод", "🎟 Promo code"),
     "kb_placeholder": ("Отправь файл через 📎", "📎 аркылуу файл жибер", "Send a file with 📎"),
     "price_list": ("💰 <b>Цены</b>\n\n"
                    "🖨 Печать ч/б — <b>{pbw} сом</b>/стр\n{pcolor}"
@@ -578,14 +579,14 @@ WELCOME_IMG = os.getenv("TG_WELCOME_IMG", "https://akbarak.vercel.app/icons/bot-
 
 def main_kb(lang):
     """Постоянные кнопки под полем ввода."""
-    return {"keyboard": [[{"text": T("kb_send", lang)}],
+    return {"keyboard": [[{"text": T("kb_send", lang)}, {"text": T("kb_promo", lang)}],
                          [{"text": T("kb_orders", lang)}, {"text": T("kb_prices", lang)}, {"text": T("kb_lang", lang)}]],
             "resize_keyboard": True, "is_persistent": True, "input_field_placeholder": T("kb_placeholder", lang)}
 
 
 def kb_action(text):
     """Какая постоянная кнопка нажата (на любом языке)."""
-    for key in ("kb_send", "kb_orders", "kb_prices", "kb_lang"):
+    for key in ("kb_send", "kb_orders", "kb_prices", "kb_lang", "kb_promo"):
         if text in TX[key]:
             return key
     return None
@@ -1680,6 +1681,9 @@ def on_update(u):
             if wait_id == PROMO_WAIT:
                 return apply_promo_text(chat_id, text, lang)
             return apply_range(chat_id, wait_id, text, lang)
+    if act == "kb_promo":
+        set_wait(chat_id, PROMO_WAIT)
+        return send(chat_id, T("promo_ask", lang))
     if text.startswith("/promo"):                      # промокод в любой момент
         arg = text[6:].strip()
         if arg:
